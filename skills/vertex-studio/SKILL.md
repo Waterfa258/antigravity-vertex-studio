@@ -8,7 +8,7 @@ description: Dual-mode Vertex AI (GCP ADC / Service Account) and Google AI Studi
 Vertex Studio provides both an interactive MCP App workbench (side pane & full-page sidebar) and model-callable MCP tools powered by the unified `google-genai` SDK, supporting two backends:
 
 1. **Vertex AI (`vertex_ai`)**: Uses Google Cloud Project + Region (`global`, `us-central1`, etc.) with Application Default Credentials (`gcloud auth application-default login`) or a Service Account JSON file.
-2. **Google AI Studio (`ai_studio`)**: Uses a personal Gemini API key stored privately in `secrets.json` (mode `0600`), ideal for spending Google AI Pro/Ultra monthly developer credits (\$10 / \$40 / \$100).
+2. **Google AI Studio (`ai_studio`)**: Uses a personal Gemini API key stored privately in `secrets.json` (mode `0600`), supporting Free Tier, Pay-As-You-Go, and Google AI developer credits.
 
 ## Auth Setup Reminders
 

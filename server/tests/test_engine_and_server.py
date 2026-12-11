@@ -254,7 +254,7 @@ def test_generate_with_attachments_schema_and_grounding(
 
 @pytest.mark.asyncio
 async def test_mcp_server_tools_and_streaming_flow(isolated_server) -> None:
-    secret_key = "AIzaSecretUltraKey99887766"
+    secret_key = "AIzaSecretStudioKey99887766"
 
     # Resource check
     html = server_mod.dashboard_html()
@@ -271,7 +271,7 @@ async def test_mcp_server_tools_and_streaming_flow(isolated_server) -> None:
 
     # Save AI Studio profile via app-only tool and verify no secret leak
     save_studio = await server_mod.app_save_profile(
-        label="Ultra $40",
+        label="AI Studio Prod",
         mode="ai_studio",
         api_key=secret_key,
         default_model="gemini-4-hydrogen",
@@ -292,6 +292,7 @@ async def test_mcp_server_tools_and_streaming_flow(isolated_server) -> None:
     )
     assert not save_vertex.is_error
     assert save_vertex.structured_content["active_profile"]["mode"] == "vertex_ai"
+    assert save_vertex.structured_content["active_profile"]["monthly_budget_usd"] == 0.0
 
     # Model-visible tools
     status_res = await server_mod.vertex_status()
@@ -310,7 +311,7 @@ async def test_mcp_server_tools_and_streaming_flow(isolated_server) -> None:
     assert '{"status": "ok"}' in gen_res.content[0].text
 
     # Switch profile back to AI Studio
-    sw_res = await server_mod.vertex_switch_profile("Ultra $40")
+    sw_res = await server_mod.vertex_switch_profile("AI Studio Prod")
     assert sw_res.structured_content["active_profile"]["mode"] == "ai_studio"
 
     # Streaming chat job start -> poll -> finished

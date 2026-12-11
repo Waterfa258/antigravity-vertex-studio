@@ -121,7 +121,7 @@ def _normalize_profile(raw: dict[str, Any]) -> dict[str, Any]:
     auth_type = raw.get("auth_type")
     if auth_type not in ("adc", "service_account"):
         auth_type = "adc"
-    default_budget = 300.0 if mode == "vertex_ai" else 40.0
+    default_budget = 0.0
     try:
         budget = float(
             raw["monthly_budget_usd"]

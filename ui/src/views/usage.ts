@@ -1,4 +1,12 @@
-import { escapeHtml, formatLocalTime, formatTokens, formatUsd, state } from "../store.js";
+import { ICONS } from "../constants.js";
+import {
+  escapeHtml,
+  formatLocalTime,
+  formatTokens,
+  formatUsd,
+  pctTone,
+  state,
+} from "../store.js";
 import type { Snapshot } from "../types.js";
 
 export function renderUsageView(snap: Snapshot): string {
@@ -14,53 +22,64 @@ export function renderUsageView(snap: Snapshot): string {
     return r.source === state.usageSourceFilter;
   });
 
-  const budgetBarHtml =
+  const maxProfileSpend = Math.max(
+    0.000001,
+    ...usage.by_profile.map((b) => b.estimated_cost_usd)
+  );
+  const maxModelSpend = Math.max(
+    0.000001,
+    ...usage.by_model.map((m) => m.estimated_cost_usd)
+  );
+
+  const budgetSectionHtml =
     activeProfile && activeBreakdown && activeProfile.monthly_budget_usd > 0
       ? (() => {
           const pct = Math.min(100, activeBreakdown.budget_pct);
-          const cls = pct >= 95 ? "danger" : pct >= 75 ? "warn" : "";
+          const tone = pctTone(pct);
           return `
-            <div class="card">
-              <div class="row-between">
-                <span>当前配置月度参考进度：<strong>${escapeHtml(activeProfile.label)}</strong></span>
+            <div style="margin-top:4px;">
+              <div class="row-between" style="font-size:11.5px;margin-bottom:4px;">
+                <span class="muted">当前配置预算参考（${escapeHtml(activeProfile.label)}）</span>
                 <span class="mono">${formatUsd(activeBreakdown.estimated_cost_usd)} / ${formatUsd(
                   activeProfile.monthly_budget_usd
                 )} (${activeBreakdown.budget_pct}%)</span>
               </div>
               <div class="progress-track">
-                <div class="progress-fill ${cls}" style="width:${pct}%"></div>
-              </div>
-              <div class="muted" style="margin-top:5px;">
-                费用为基于标准付费层公开费率的本地估算（含 Thinking Token），实际抵扣与账单以 Google Cloud Billing Reports 为准。
+                <div class="progress-fill ${tone}" style="width:${pct}%"></div>
               </div>
             </div>
           `;
         })()
-      : "";
+      : `<div class="muted">当前配置未设置月度预算上限（可在「配置与连接」中按需设置参考预算）。</div>`;
 
   return `
     <div class="scroll-pane">
-      <div class="stack">
+      <div class="container-narrow stack">
         <div class="row-between">
           <div>
             <strong style="font-size:14px;">本月用量与费用估算（${escapeHtml(usage.month)}）</strong>
-            <div class="muted">区分统计 Vertex AI 与 Google AI Studio（\$40 月度赠金）及 Agent / Playground 消耗</div>
+            <div class="muted">按配置、模型与调用来源（Playground / Antigravity Agent）统计</div>
           </div>
           <div class="row-gap">
             ${
               state.confirmClearUsage
                 ? `<button type="button" class="btn-mini btn-danger" id="btn-confirm-clear-usage">确认清空</button>
                    <button type="button" class="btn-mini" id="btn-cancel-clear-usage">取消</button>`
-                : `<button type="button" class="btn-mini" id="btn-ask-clear-usage">清空记录</button>`
+                : `<button type="button" class="btn-mini" id="btn-ask-clear-usage">${ICONS.trash} 清空记录</button>`
             }
           </div>
         </div>
 
         <div class="kpi-grid">
-          <div class="kpi-card">
-            <div class="kpi-label">本月估算支出</div>
-            <div class="kpi-val">${formatUsd(totals.estimated_cost_usd)}</div>
+          <div class="kpi-hero">
+            <div class="row-between">
+              <span class="kpi-label">本月本地估算总支出</span>
+              <span class="meta-pill">按标准付费层费率估算 · 含 Thinking Token</span>
+            </div>
+            <div class="kpi-val-lg">${formatUsd(totals.estimated_cost_usd)}</div>
+            ${budgetSectionHtml}
           </div>
+
           <div class="kpi-card">
             <div class="kpi-label">本月总 Token</div>
             <div class="kpi-val">${formatTokens(totals.total_tokens)}</div>
@@ -75,10 +94,8 @@ export function renderUsageView(snap: Snapshot): string {
           </div>
         </div>
 
-        ${budgetBarHtml}
-
         <div class="card">
-          <strong style="font-size:12.5px;">按配置统计（区分 GCP Vertex AI 与 AI Studio）</strong>
+          <strong style="font-size:12.5px;">按配置统计（Vertex AI / Google AI Studio）</strong>
           <div class="table-wrap" style="margin-top:6px;">
             <table>
               <thead>
@@ -95,8 +112,11 @@ export function renderUsageView(snap: Snapshot): string {
                 ${
                   usage.by_profile.length > 0
                     ? usage.by_profile
-                        .map(
-                          (b) => `
+                        .map((b) => {
+                          const share = Math.round(
+                            (b.estimated_cost_usd / maxProfileSpend) * 100
+                          );
+                          return `
                           <tr>
                             <td>${escapeHtml(b.profile_label)}</td>
                             <td><span class="badge ${
@@ -104,13 +124,18 @@ export function renderUsageView(snap: Snapshot): string {
                             }">${b.mode === "ai_studio" ? "AI Studio" : "Vertex AI"}</span></td>
                             <td class="mono">${b.calls}</td>
                             <td class="mono">${formatTokens(b.total_tokens)}</td>
-                            <td class="mono">${formatUsd(b.estimated_cost_usd)}</td>
+                            <td class="mono">
+                              <div class="mini-bar-wrap">
+                                <span>${formatUsd(b.estimated_cost_usd)}</span>
+                                <span class="mini-bar"><span class="mini-bar-fill" style="width:${share}%"></span></span>
+                              </div>
+                            </td>
                             <td class="mono">${
                               b.monthly_budget_usd > 0 ? `${b.budget_pct}%` : "-"
                             }</td>
                           </tr>
-                        `
-                        )
+                        `;
+                        })
                         .join("")
                     : `<tr><td colspan="6" class="muted">暂无调用记录</td></tr>`
                 }
@@ -136,17 +161,25 @@ export function renderUsageView(snap: Snapshot): string {
                 ${
                   usage.by_model.length > 0
                     ? usage.by_model
-                        .map(
-                          (m) => `
+                        .map((m) => {
+                          const share = Math.round(
+                            (m.estimated_cost_usd / maxModelSpend) * 100
+                          );
+                          return `
                           <tr>
                             <td class="mono">${escapeHtml(m.model)}</td>
                             <td class="mono">${m.calls}</td>
                             <td class="mono">${formatTokens(m.input_tokens)}</td>
                             <td class="mono">${formatTokens(m.output_tokens + m.thought_tokens)}</td>
-                            <td class="mono">${formatUsd(m.estimated_cost_usd)}</td>
+                            <td class="mono">
+                              <div class="mini-bar-wrap">
+                                <span>${formatUsd(m.estimated_cost_usd)}</span>
+                                <span class="mini-bar"><span class="mini-bar-fill" style="width:${share}%"></span></span>
+                              </div>
+                            </td>
                           </tr>
-                        `
-                        )
+                        `;
+                        })
                         .join("")
                     : `<tr><td colspan="5" class="muted">暂无调用记录</td></tr>`
                 }
@@ -158,11 +191,17 @@ export function renderUsageView(snap: Snapshot): string {
         <div class="card">
           <div class="row-between">
             <strong style="font-size:12.5px;">最近调用记录</strong>
-            <select class="select" id="usage-source-filter" style="width:auto;">
-              <option value="all" ${state.usageSourceFilter === "all" ? "selected" : ""}>全部来源</option>
-              <option value="playground" ${state.usageSourceFilter === "playground" ? "selected" : ""}>Playground 面板</option>
-              <option value="agent" ${state.usageSourceFilter === "agent" ? "selected" : ""}>Antigravity Agent 工具</option>
-            </select>
+            <div class="filter-pills">
+              <button type="button" class="filter-pill-btn ${
+                state.usageSourceFilter === "all" ? "active" : ""
+              }" data-usage-filter="all">全部</button>
+              <button type="button" class="filter-pill-btn ${
+                state.usageSourceFilter === "playground" ? "active" : ""
+              }" data-usage-filter="playground">Playground</button>
+              <button type="button" class="filter-pill-btn ${
+                state.usageSourceFilter === "agent" ? "active" : ""
+              }" data-usage-filter="agent">Agent 工具</button>
+            </div>
           </div>
           <div class="table-wrap" style="margin-top:6px;">
             <table>

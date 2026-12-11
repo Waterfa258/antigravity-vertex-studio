@@ -46,7 +46,7 @@ export interface AppState {
 export function createEmptyProfileDraft(mode: ProfileMode = "vertex_ai"): ProfileFormDraft {
   return {
     id: "",
-    label: mode === "vertex_ai" ? "Vertex AI 主账号" : "Google AI Studio ($40)",
+    label: mode === "vertex_ai" ? "Vertex AI" : "Google AI Studio",
     mode,
     project: "",
     location: "global",
@@ -55,7 +55,7 @@ export function createEmptyProfileDraft(mode: ProfileMode = "vertex_ai"): Profil
     service_account_path: "",
     api_key: "",
     default_model: "gemini-4-hydrogen",
-    monthly_budget_usd: mode === "vertex_ai" ? "300" : "40",
+    monthly_budget_usd: "",
     set_active: true,
   };
 }
@@ -153,6 +153,12 @@ export function formatLocalTime(iso?: string): string {
   } catch {
     return iso;
   }
+}
+
+export function pctTone(pct: number): string {
+  if (pct >= 90) return "tone-danger";
+  if (pct >= 75) return "tone-warn";
+  return "";
 }
 
 export function isUserTyping(): boolean {

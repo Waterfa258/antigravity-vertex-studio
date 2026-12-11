@@ -18,7 +18,7 @@ def test_profile_crud_and_secret_isolation(temp_data_dir: Path) -> None:
     secret_val = "AIzaSyTestSecretKey987654321"
     prof, cfg = settings.save_profile(
         {
-            "label": "Ultra Studio",
+            "label": "AI Studio Key",
             "mode": "ai_studio",
             "default_model": "gemini-4-hydrogen",
             "monthly_budget_usd": 40.0,
@@ -49,10 +49,10 @@ def test_profile_crud_and_secret_isolation(temp_data_dir: Path) -> None:
 
     # Updating profile without passing new api_key preserves existing secret
     updated, _ = settings.save_profile(
-        {"id": pid, "label": "Ultra Studio Renamed", "mode": "ai_studio"},
+        {"id": pid, "label": "AI Studio Key Renamed", "mode": "ai_studio"},
         api_key=None,
     )
-    assert updated["label"] == "Ultra Studio Renamed"
+    assert updated["label"] == "AI Studio Key Renamed"
     assert settings.get_api_key(pid) == secret_val
 
     # Adding Vertex AI profile and switching by label
@@ -79,11 +79,13 @@ def test_profile_crud_and_secret_isolation(temp_data_dir: Path) -> None:
 
 
 def test_switching_mode_to_vertex_cleans_secret(temp_data_dir: Path) -> None:
-    prof, _ = settings.save_profile(
+    # Omitting monthly_budget_usd defaults to 0.0 (optional)
+    p_default, _ = settings.save_profile(
         {"label": "Temp Studio", "mode": "ai_studio"},
         api_key="AIzaTemporaryKey123456",
     )
-    pid = prof["id"]
+    assert p_default["monthly_budget_usd"] == 0.0
+    pid = p_default["id"]
     assert settings.get_api_key(pid) == "AIzaTemporaryKey123456"
 
     settings.save_profile(
@@ -97,7 +99,7 @@ def test_sessions_and_usage_aggregation(temp_data_dir: Path) -> None:
         {"label": "Vertex Proj", "mode": "vertex_ai", "project": "p1", "monthly_budget_usd": 300.0}
     )
     p_studio, _ = settings.save_profile(
-        {"label": "Studio $40", "mode": "ai_studio", "monthly_budget_usd": 40.0},
+        {"label": "AI Studio Prod", "mode": "ai_studio", "monthly_budget_usd": 40.0},
         api_key="AIzaKeyABCDEFG1234",
         set_active=False,
     )

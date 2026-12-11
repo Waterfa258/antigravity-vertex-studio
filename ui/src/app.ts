@@ -4,6 +4,7 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 
+import { ICONS } from "./constants.js";
 import {
   createEmptyProfileDraft,
   escapeHtml,
@@ -22,7 +23,7 @@ import { renderPlaygroundView } from "./views/playground.js";
 import { renderProfilesView } from "./views/profiles.js";
 import { renderUsageView } from "./views/usage.js";
 
-const app = new App({ name: "Vertex Studio", version: "0.1.0" }, {});
+const app = new App({ name: "Vertex Studio", version: "0.2.0" }, {});
 
 function showToast(msg: string, type: "info" | "success" | "error" = "info"): void {
   state.toastMessage = msg;
@@ -247,7 +248,8 @@ async function handleSaveProfile(): Promise<void> {
   const d = state.profileDraft;
   const resolvedLocation =
     d.location === "__custom__" ? d.customLocation.trim() || "global" : d.location;
-  const budgetVal = Number(d.monthly_budget_usd);
+  const budgetStr = d.monthly_budget_usd.trim();
+  const budgetVal = budgetStr === "" ? 0 : Number(budgetStr);
   state.busyAction = "save-profile";
   render();
   try {
@@ -261,7 +263,7 @@ async function handleSaveProfile(): Promise<void> {
       service_account_path: d.service_account_path.trim(),
       api_key: d.api_key,
       default_model: d.default_model,
-      monthly_budget_usd: Number.isFinite(budgetVal) && budgetVal >= 0 ? budgetVal : undefined,
+      monthly_budget_usd: Number.isFinite(budgetVal) && budgetVal >= 0 ? budgetVal : 0,
       set_active: d.set_active,
     })) as { structuredContent?: Snapshot };
     state.profileFormOpen = false;
@@ -339,7 +341,7 @@ function renderTopbar(snap: Snapshot | null): string {
   const spend = snap?.usage?.totals?.estimated_cost_usd ?? 0;
   const budget = active?.monthly_budget_usd ?? 0;
   const spendLabel =
-    budget > 0 ? `${formatUsd(spend)} / ${formatUsd(budget)}` : formatUsd(spend);
+    budget > 0 ? `${formatUsd(spend)} / ${formatUsd(budget)}` : `本月 ${formatUsd(spend)}`;
 
   const switcherHtml =
     profiles.length > 0
@@ -358,24 +360,34 @@ function renderTopbar(snap: Snapshot | null): string {
       : `<span class="badge badge-warn">未配置</span>`;
 
   return `
-    <header class="topbar">
-      <div class="brand-group">
-        <span class="brand-logo">V</span>
-        <span class="brand-title">Vertex Studio</span>
-        ${switcherHtml}
+    <header class="header-wrap">
+      <div class="topbar">
+        <div class="brand-group">
+          ${ICONS.logo}
+          <div class="brand-meta">
+            <span class="brand-title">Vertex Studio</span>
+            <span class="brand-sub">Vertex AI · AI Studio 工作台</span>
+          </div>
+        </div>
+        <div class="topbar-right">
+          ${switcherHtml}
+          <button type="button" class="spend-pill" id="topbar-spend-pill" title="查看本月用量与估算费用">${spendLabel}</button>
+        </div>
       </div>
-      <div class="tabs">
+
+      <nav class="tab-bar" aria-label="主导航">
         <button type="button" class="tab-btn ${
           state.activeTab === "playground" ? "active" : ""
-        }" data-tab="playground">Playground</button>
+        }" data-tab="playground">${ICONS.sparkles} Playground</button>
         <button type="button" class="tab-btn ${
           state.activeTab === "profiles" ? "active" : ""
-        }" data-tab="profiles">配置与连接</button>
+        }" data-tab="profiles">${ICONS.sliders} 配置与连接 ${
+          profiles.length > 0 ? `<span class="tab-count">${profiles.length}</span>` : ""
+        }</button>
         <button type="button" class="tab-btn ${
           state.activeTab === "usage" ? "active" : ""
-        }" data-tab="usage">用量与账单</button>
-      </div>
-      <span class="spend-pill" id="topbar-spend-pill" title="查看本月估算费用">${spendLabel}</span>
+        }" data-tab="usage">${ICONS.chart} 用量与账单</button>
+      </nav>
     </header>
   `;
 }
@@ -486,6 +498,21 @@ function bindEvents(root: HTMLElement): void {
     });
   });
 
+  // Starter prompt chips
+  root.querySelectorAll<HTMLButtonElement>("[data-starter-b64]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const b64 = btn.dataset.starterB64 || "";
+      if (!b64) return;
+      state.promptDraft = decodeB64Utf8(b64);
+      render();
+      const ta = document.getElementById("prompt-input") as HTMLTextAreaElement | null;
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+      }
+    });
+  });
+
   // Playground bindings
   document.getElementById("session-select")?.addEventListener("change", (ev) => {
     const sid = (ev.target as HTMLSelectElement).value;
@@ -530,10 +557,12 @@ function bindEvents(root: HTMLElement): void {
     })();
   });
 
-  document.getElementById("btn-toggle-params")?.addEventListener("click", () => {
+  const toggleParams = () => {
     state.showParams = !state.showParams;
     render();
-  });
+  };
+  document.getElementById("btn-toggle-params")?.addEventListener("click", toggleParams);
+  document.getElementById("btn-model-chip")?.addEventListener("click", toggleParams);
 
   document.getElementById("cfg-model")?.addEventListener("change", (ev) => {
     const val = (ev.target as HTMLSelectElement).value;
@@ -696,7 +725,8 @@ function bindEvents(root: HTMLElement): void {
         service_account_path: prof.service_account_path,
         api_key: "",
         default_model: prof.default_model,
-        monthly_budget_usd: String(prof.monthly_budget_usd),
+        monthly_budget_usd:
+          prof.monthly_budget_usd > 0 ? String(prof.monthly_budget_usd) : "",
         set_active: prof.is_active,
       };
       render();
@@ -749,15 +779,26 @@ function bindEvents(root: HTMLElement): void {
     });
   });
 
-  document.getElementById("pf-mode")?.addEventListener("change", (ev) => {
-    const mode = (ev.target as HTMLSelectElement).value as ProfileMode;
-    state.profileDraft.mode = mode;
-    if (!state.profileDraft.id) {
-      state.profileDraft.label =
-        mode === "vertex_ai" ? "Vertex AI 主账号" : "Google AI Studio ($40)";
-      state.profileDraft.monthly_budget_usd = mode === "vertex_ai" ? "300" : "40";
-    }
-    render();
+  root.querySelectorAll<HTMLButtonElement>("[data-form-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = (btn.dataset.formMode as ProfileMode) || "vertex_ai";
+      state.profileDraft.mode = mode;
+      if (!state.profileDraft.id) {
+        const curLabel = state.profileDraft.label.trim();
+        if (!curLabel || curLabel === "Vertex AI" || curLabel === "Google AI Studio") {
+          state.profileDraft.label =
+            mode === "vertex_ai" ? "Vertex AI" : "Google AI Studio";
+        }
+      }
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-budget-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.profileDraft.monthly_budget_usd = btn.dataset.budgetPreset ?? "";
+      render();
+    });
   });
 
   document.getElementById("pf-label")?.addEventListener("input", (ev) => {
@@ -816,12 +857,14 @@ function bindEvents(root: HTMLElement): void {
   });
 
   // Usage bindings
-  document.getElementById("usage-source-filter")?.addEventListener("change", (ev) => {
-    state.usageSourceFilter = (ev.target as HTMLSelectElement).value as
-      | "all"
-      | "playground"
-      | "agent";
-    render();
+  root.querySelectorAll<HTMLButtonElement>("[data-usage-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.usageSourceFilter = (btn.dataset.usageFilter as
+        | "all"
+        | "playground"
+        | "agent") || "all";
+      render();
+    });
   });
 
   document.getElementById("btn-ask-clear-usage")?.addEventListener("click", () => {

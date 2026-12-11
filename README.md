@@ -1,47 +1,160 @@
-# Vertex Studio for Antigravity
+<div align="center">
 
-一个面向 Antigravity 的双模式 **Vertex AI + Google AI Studio** 交互工作台与 MCP 工具集插件（参考 `colab-monitor` 的 `uv` Python MCP Server + `@modelcontextprotocol/ext-apps` 单文件 HTML 架构）：
+<img src="assets/logo.svg" alt="Vertex Studio Logo" width="88" height="88" />
 
-- **双模式自由切换**：
-  - **Vertex AI (`vertex_ai`)**：接入你的 Google Cloud 项目（支持 `gcloud` ADC 本地凭证或 Service Account JSON 密钥），Region 支持 `global` / `us-central1` 等。
-  - **Google AI Studio (`ai_studio`)**：接入你的 Gemini API Key（适合消耗 Google AI Ultra 5x 每月赠送的 \$40 开发者赠金），密钥仅保存在本地 `secrets.json`（文件权限 `0600`），不会进入对话上下文。
-- **交互式 Playground 面板**（支持右侧辅助面板 `+` 菜单及左侧边栏全屏视图）：
-  - 流式输出、Thinking 思考过程折叠展示、`thinking_level` (`minimal`/`low`/`medium`/`high`/`xhigh`)
-  - Temperature / Top-P / Max Output Tokens / System Instruction
-  - Google 搜索联网（Grounding）与强制 JSON / JSON Schema 结构化输出
-  - 多模态与本地文件附件上传、一键把结果「附带到下次对话」或「发送到主对话」
-- **Agent 可调用的 MCP 工具**：
-  - `open_vertex_studio`：打开交互式面板
-  - `vertex_status`：查看配置状态与本月用量汇总
-  - `vertex_list_models`：查看内置模型费率目录或在线拉取可用模型
-  - `vertex_generate`：让 Antigravity Agent 调用你配置好的 Vertex AI / AI Studio 额度执行推理或分析本地文件
-  - `vertex_count_tokens`：估算输入 Token 与费用
-  - `vertex_switch_profile`：切换当前激活配置
-- **本地用量与费用估算**：按月、按配置（区分 GCP Vertex AI 与 AI Studio）、按模型、按来源（面板 vs Agent）统计 Token 与估算美元花费。
+<h1>Vertex Studio</h1>
 
-## 快速配置
+<p>
+  <strong>面向 Antigravity 的双模式 Vertex AI 与 Google AI Studio 工作台插件</strong><br />
+  <sub>GCP ADC / Service Account · AI Studio API Key · 流式 Playground · 本地 0600 密钥隔离 · 用量与费用估算</sub>
+</p>
 
-### 1. Vertex AI（Google Cloud 项目）
-1. 在终端登录本地 ADC 凭证并开启项目的 Vertex AI API：
+<p>
+  <img src="https://img.shields.io/badge/version-v0.2.0-1a73e8?style=flat-square" alt="Version" />
+  <a href="https://antigravity.google/">
+    <img src="https://img.shields.io/badge/Antigravity-Plugin%20%2B%20MCP%20App-4285f4?style=flat-square&logo=google&logoColor=white" alt="Antigravity Plugin" />
+  </a>
+  <a href="https://www.python.org/">
+    <img src="https://img.shields.io/badge/Python-3.12%2B-3776ab?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+" />
+  </a>
+  <a href="https://docs.astral.sh/uv/">
+    <img src="https://img.shields.io/badge/managed%20by-uv-de5fe9?style=flat-square" alt="uv" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat-square" alt="MIT License" />
+  </a>
+</p>
+
+<p>
+  <a href="#-为什么选择-vertex-studio">✨ 核心亮点</a> &nbsp;·&nbsp;
+  <a href="#-工作原理">🏗️ 架构原理</a> &nbsp;·&nbsp;
+  <a href="#-快速安装">📦 快速安装</a> &nbsp;·&nbsp;
+  <a href="#-后端接入配置">🔐 接入指南</a> &nbsp;·&nbsp;
+  <a href="#-内置-mcp-工具一览">🧰 工具清单</a> &nbsp;·&nbsp;
+  <a href="#-english-summary">🌐 English</a>
+</p>
+
+</div>
+
+---
+
+## ✨ 为什么选择 Vertex Studio
+
+| 能力模块 | 痛点解决与体验亮点 |
+| :--- | :--- |
+| 🔀 **双模式统一接入** | 基于官方 [`google-genai`](https://pypi.org/project/google-genai/) 统一 SDK，一套面板同时兼容 **Google Cloud Vertex AI**（ADC / Service Account）与 **Google AI Studio**（API Key），顶部下拉框一键热切换 |
+| 💬 **原生内嵌 Playground** | 支持 Antigravity 右侧辅助面板（`aux_pane`）与左侧边栏全屏（`global`）双入口；支持流式输出、Thinking 思考过程折叠、`thinking_level` (`minimal`–`xhigh`)、Temperature / Top-P / System Instruction 调节 |
+| 🔍 **联网检索与结构化输出** | 一键开启 **Google Search Grounding**（附带可点击引用来源）与 **JSON Mode / JSON Schema** 结构化约束，支持拖拽上传代码、文档、图片与 PDF 附件 |
+| 🔗 **与 Antigravity 主对话联动** | 模型的优质回复可一键 **「附带到下次对话」**（`updateModelContext`）或 **「发送到主对话」**（`sendMessage`），把重型分析或特定模型推理拆给自己的云端配额处理 |
+| 🤖 **Agent 可调用的工具箱** | Antigravity Agent 可直接调用 `vertex_generate`、`vertex_count_tokens` 等工具，按你的指令把代码审查、长文档总结或批量提取路由到你自己的 GCP / AI Studio 账单 |
+| 🔒 **0600 本地密钥隔离** | API Key 通过仅面板可见的 `app`-only 工具写入本地 `secrets.json`（POSIX `0600` 权限），**绝不写入 `settings.json`，绝不进入 Agent 对话上下文或日志** |
+| 📊 **多维度用量与预算估算** | 按月、按配置（区分 Vertex AI 与 AI Studio）、按模型、按来源（面板 vs Agent）统计 Token 与估算美元花费，支持按需设置可选月度预算参考线 |
+
+---
+
+## 🏗️ 工作原理
+
+```mermaid
+flowchart LR
+    A["Antigravity Agent / 侧边栏面板"] <-->|"MCP (stdio) + MCP App UI"| B["Vertex Studio Server"]
+    B -->|"读取脱敏配置与 0600 密钥"| C["本地 Plugin Data (settings / secrets / sessions / usage)"]
+    B <-->|"vertexai=True (ADC / Service Account)"| D["Google Cloud Vertex AI"]
+    B <-->|"vertexai=False (API Key)"| E["Google AI Studio (Gemini Developer API)"]
+```
+
+---
+
+## 📦 快速安装
+
+> [!NOTE]
+> **环境要求**：已安装 [Antigravity](https://antigravity.google/) 与 [`uv`](https://docs.astral.sh/uv/getting-started/installation/)（跨平台自动管理 Python 3.12+ 依赖）。仓库已预构建单文件产物 `ui/dist/dashboard.html`，普通用户**无需安装 Node.js**。
+
+### 方式一：发给 Antigravity 自动安装（推荐）
+
+把下面这段话直接发送给 Antigravity，让它帮你拉取并重载插件：
+
+> 帮我把 Vertex Studio 插件安装到 `~/.gemini/config/plugins/vertex-studio`（如果目录已存在请先拉取更新），并在 Antigravity 中刷新加载 `vertex-studio_vertex`。
+
+### 方式二：手动克隆安装
+
+```bash
+git clone <你的仓库地址> ~/.gemini/config/plugins/vertex-studio
+```
+
+然后重启 Antigravity（或在设置中的 **MCP Servers** 刷新 `vertex-studio_vertex`），即可在左侧边栏或右侧辅助面板 `+` 菜单中看到 **Vertex Studio**。
+
+---
+
+## 🔐 后端接入配置
+
+### 1. Vertex AI（使用 Google Cloud 项目配额）
+
+适合需要指定 GCP Project、Region（最新 Gemini 4 系列推荐选 `global`）或使用企业/云项目结算的用户：
+
+1. 在本机安装并初始化 [`gcloud` CLI](https://cloud.google.com/sdk/docs/install)，登录本地默认凭证（ADC）并开启 Vertex AI API：
    ```bash
    gcloud auth application-default login
    gcloud services enable aiplatform.googleapis.com --project YOUR_PROJECT_ID
    ```
-2. 在 Antigravity 打开 **Vertex Studio** 面板 -> **配置与连接** -> **+ 新增 Vertex AI**，填写 GCP Project ID（Region 推荐选 `global`）并点击 **测试连接**。
+2. 打开 **Vertex Studio -> 配置与连接 -> + Vertex AI**，填入 GCP Project ID（或导出 Service Account JSON 路径），点击 **测试连接** 确认连通。
 
-### 2. Google AI Studio（消耗 Ultra 每月 \$40 赠金）
-1. 在 [Google AI Studio](https://aistudio.google.com/) 领取每月赠金并生成对应项目的 API Key。
-2. 在 Vertex Studio 面板 -> **配置与连接** -> **+ 新增 AI Studio**，填入 API Key（默认月度预算建议设为 `40`）并测试连接。
+### 2. Google AI Studio（使用 Gemini API Key）
 
-## 本地开发与测试
+适合 Free Tier 原型验证、按量付费账单或消耗 Google AI 开发者促销赠金：
+
+1. 前往 [Google AI Studio API Keys](https://aistudio.google.com/apikey) 创建并复制 API Key。
+2. 打开 **Vertex Studio -> 配置与连接 -> + AI Studio**，将 Key 粘贴到密码输入框中保存（密钥仅存本地 `secrets.json`，不会出现在对话记录里），点击 **测试连接** 即可开始使用。
+
+---
+
+## 💬 对话使用示例
+
+- *“打开 Vertex Studio 面板，帮我检查当前配置与本月估算用量。”*
+- *“先用 Vertex Studio 估算一下分析 `server/engine.py` 需要多少输入 Token。”*
+- *“用 Vertex Studio 调用 `gemini-3.8-flash` 帮我总结这几个文件，并按 JSON 格式返回接口清单。”*
+- *“把 Vertex Studio 的默认激活配置切换到 AI Studio。”*
+
+---
+
+## 🧰 内置 MCP 工具一览
+
+### Agent 可调用工具（Model + App）
+
+| 工具名 | 用途 |
+| :--- | :--- |
+| `open_vertex_studio` | 打开交互式 Vertex Studio 面板（侧边栏辅助面板与全屏视图） |
+| `vertex_status` | 查看当前与已保存的配置状态（脱敏）、本机环境提示与本月用量汇总 |
+| `vertex_list_models` | 列出内置模型目录与参考费率，支持 `live=True` 在线拉取当前端点可用模型 |
+| `vertex_generate` | 使用指定或当前激活配置运行提示词（支持本地 `file_paths`、Thinking、Search Grounding 与 JSON Schema） |
+| `vertex_count_tokens` | 预先计算提示词及本地文件附件的输入 Token 数与预估成本 |
+| `vertex_switch_profile` | 按配置 ID 或名称热切换当前默认激活的配置 |
+
+### 面板专用工具（App-only，对模型不可见）
+
+`app_get_snapshot`、`app_save_profile`、`app_delete_profile`、`app_test_profile`、`app_chat_job`、`app_manage_session`、`app_clear_usage` —— 确保 API Key 与实时交互状态隔离在面板与本地服务端之间。
+
+---
+
+## 🛠️ 本地开发与测试
 
 ```bash
-# 安装 / 更新 Python 服务端依赖并运行单元测试
+# 1. 安装 Python 服务端依赖并运行单元测试
 uv --directory server sync --extra dev
 uv --directory server run pytest -v
 
-# 构建单文件前端 UI（ui/dist/dashboard.html）
+# 2. 修改 ui/src/ 后进行类型检查与单文件 HTML 构建
 npm --prefix ui install
 npm --prefix ui run typecheck
 npm --prefix ui run build
 ```
+
+---
+
+## 🌐 English Summary
+
+**Vertex Studio** is a dual-mode Antigravity plugin and MCP App workbench built on the unified `google-genai` SDK:
+
+- **Dual Backend**: Seamlessly switch between **Google Cloud Vertex AI** (`gcloud` ADC or Service Account JSON) and **Google AI Studio** (Gemini API Key).
+- **Integrated Playground**: Side-pane and full-page UI featuring streaming responses, collapsible thinking summaries, `thinking_level` control, Google Search grounding, JSON Schema structured output, file attachments, and one-click Antigravity context/message bridging.
+- **Security First**: API keys are handled exclusively via app-only tools and persisted locally in `secrets.json` (`0600` permissions), never entering the chat trajectory.
+- **Usage & Cost Tracking**: Local breakdown by month, profile, model, and source (`Playground` vs `Agent`), with optional monthly budget alerts.

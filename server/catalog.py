@@ -43,7 +43,7 @@ MODEL_CATALOG: list[dict[str, Any]] = [
         "thinking_levels": ["low", "medium", "high", "xhigh"],
         "default_thinking_level": "high",
         "free_tier": False,
-        "pricing_note": "仅 Paid Tier（可使用 Ultra $40 月度赠金）",
+        "pricing_note": "仅 Paid Tier（按标准付费层费率计费）",
     },
     {
         "id": "gemini-4-argon",

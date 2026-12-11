@@ -1,0 +1,21 @@
+[project]
+name = "vertex-studio-mcp"
+version = "0.1.0"
+description = "Dual-mode Vertex AI and Google AI Studio workbench & MCP server for Antigravity"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=1.25.0",
+    "google-genai>=1.10.0",
+    "google-auth>=2.35.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_default_fixture_loop_scope = "function"

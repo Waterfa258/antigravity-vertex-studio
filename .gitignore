@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+server/.venv/
+.venv/
+*.egg-info/
+.pytest_cache/
+
+# Node / UI build deps (ui/dist/dashboard.html is intentionally committed for zero-build install)
+ui/node_modules/
+node_modules/
+npm-debug.log*
+
+# Local runtime state, secrets, logs & OS files
+.env
+.env.*
+*.log
+*.bak
+secrets.json
+settings.json
+sessions.json
+usage.json
+.DS_Store
+Thumbs.db
+
+# Release archives
+*.zip

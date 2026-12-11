@@ -1,0 +1,12 @@
+{
+  "name": "vertex-studio",
+  "displayName": "Vertex Studio",
+  "description": "Dual-mode Vertex AI (Google Cloud ADC / Service Account) and Google AI Studio (API Key) workbench & MCP toolset for Antigravity: interactive Playground, multi-profile switching, token/USD cost tracking, and Agent-callable Gemini tools.",
+  "version": "0.1.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Vertex Studio 面板配置 Vertex AI / AI Studio 并测试连接",
+    "用 Vertex Studio 调用 gemini-3.8-flash 分析当前工作区里的这个文件",
+    "查看 Vertex Studio 当前的 Token 与费用统计，切换默认模型配置"
+  ]
+}

@@ -85,8 +85,8 @@ export function renderUsageView(snap: Snapshot): string {
             <div class="kpi-val">${formatTokens(totals.total_tokens)}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">调用次数（面板 / Agent）</div>
-            <div class="kpi-val">${totals.calls} <span style="font-size:12px;color:var(--text-secondary);">(${totals.playground_calls}/${totals.agent_calls})</span></div>
+            <div class="kpi-label">调用次数（对话 / 媒体 / Agent）</div>
+            <div class="kpi-val">${totals.calls} <span style="font-size:12px;color:var(--text-secondary);">(${totals.playground_calls}/${totals.media_calls || 0}/${totals.agent_calls})</span></div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">Thinking Token</div>
@@ -199,8 +199,11 @@ export function renderUsageView(snap: Snapshot): string {
                 state.usageSourceFilter === "playground" ? "active" : ""
               }" data-usage-filter="playground">Playground</button>
               <button type="button" class="filter-pill-btn ${
+                state.usageSourceFilter === "media_studio" ? "active" : ""
+              }" data-usage-filter="media_studio">媒体创作</button>
+              <button type="button" class="filter-pill-btn ${
                 state.usageSourceFilter === "agent" ? "active" : ""
-              }" data-usage-filter="agent">Agent 工具</button>
+              }" data-usage-filter="agent">Agent</button>
             </div>
           </div>
           <div class="table-wrap" style="margin-top:6px;">
@@ -224,7 +227,13 @@ export function renderUsageView(snap: Snapshot): string {
                           (r) => `
                           <tr>
                             <td class="mono">${escapeHtml(formatLocalTime(r.timestamp))}</td>
-                            <td>${r.source === "agent" ? "Agent" : "面板"}</td>
+                            <td>${
+                              r.source === "agent"
+                                ? "Agent"
+                                : r.source === "media_studio"
+                                ? "媒体创作"
+                                : "Playground"
+                            }</td>
                             <td class="mono">${escapeHtml(r.model)}</td>
                             <td class="mono">${formatTokens(r.total_tokens)}</td>
                             <td class="mono">${formatUsd(r.estimated_cost_usd)}</td>

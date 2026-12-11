@@ -1,5 +1,7 @@
 import type {
   ActiveTab,
+  MediaJobView,
+  MediaKind,
   PendingAttachment,
   ProfileFormDraft,
   ProfileMode,
@@ -26,7 +28,38 @@ export interface AppState {
   busyAction: string | null;
   confirmDeleteProfileId: string | null;
   confirmClearUsage: boolean;
-  usageSourceFilter: "all" | "playground" | "agent";
+  usageSourceFilter: "all" | "playground" | "media_studio" | "agent";
+  mediaSubTab: MediaKind;
+  mediaImageDraft: {
+    prompt: string;
+    model: string;
+    aspect_ratio: string;
+    image_size: string;
+  };
+  mediaVideoDraft: {
+    prompt: string;
+    model: string;
+    aspect_ratio: string;
+    resolution: string;
+    duration_sec: number;
+    generate_audio: boolean;
+    first_frame_media_id: string;
+    last_frame_media_id: string;
+    extend_media_id: string;
+  };
+  mediaMusicDraft: {
+    prompt: string;
+    model: string;
+  };
+  mediaRefIds: string[];
+  mediaInlineFiles: PendingAttachment[];
+  activeMediaJob: MediaJobView | null;
+  mediaPollTimer: number | null;
+  mediaBlobUrls: Record<string, string>;
+  loadingMediaIds: Record<string, boolean>;
+  mediaDirEditing: boolean;
+  mediaDirDraft: string;
+  confirmDeleteMediaId: string | null;
   profileFormOpen: boolean;
   profileDraft: ProfileFormDraft;
   lastTestResult: TestResult | null;
@@ -91,6 +124,37 @@ export const state: AppState = {
   confirmDeleteProfileId: null,
   confirmClearUsage: false,
   usageSourceFilter: "all",
+  mediaSubTab: "image",
+  mediaImageDraft: {
+    prompt: "",
+    model: "gemini-nano-banana-2.1",
+    aspect_ratio: "16:9",
+    image_size: "1K",
+  },
+  mediaVideoDraft: {
+    prompt: "",
+    model: "gemini-omni-1.2-flash",
+    aspect_ratio: "16:9",
+    resolution: "720p",
+    duration_sec: 8,
+    generate_audio: true,
+    first_frame_media_id: "",
+    last_frame_media_id: "",
+    extend_media_id: "",
+  },
+  mediaMusicDraft: {
+    prompt: "",
+    model: "lyria-3.5",
+  },
+  mediaRefIds: [],
+  mediaInlineFiles: [],
+  activeMediaJob: null,
+  mediaPollTimer: null,
+  mediaBlobUrls: {},
+  loadingMediaIds: {},
+  mediaDirEditing: false,
+  mediaDirDraft: "",
+  confirmDeleteMediaId: null,
   profileFormOpen: false,
   profileDraft: createEmptyProfileDraft("vertex_ai"),
   lastTestResult: null,

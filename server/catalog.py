@@ -196,3 +196,166 @@ def estimate_cost_usd(
         + (billable_out / 1_000_000.0) * float(info["output_usd_per_1m"])
     )
     return round(cost, 6)
+
+
+# ---------------------------------------------------------------------------
+# Flow-style Media Studio catalog (Image / Video / Music)
+# ---------------------------------------------------------------------------
+
+MEDIA_CATALOG: dict[str, list[dict[str, Any]]] = {
+    "image": [
+        {
+            "id": "gemini-nano-banana-2.1",
+            "label": "Nano Banana 2.1",
+            "backends": ["ai_studio", "vertex_ai"],
+            "description": "旗舰图像生成与多图编辑，支持参考图融合与高细节输出。",
+            "aspect_ratios": ["16:9", "9:16", "1:1", "4:3", "3:4"],
+            "sizes": ["1K", "2K", "4K"],
+            "est_usd_by_size": {"1K": 0.067, "2K": 0.101, "4K": 0.151},
+        },
+        {
+            "id": "gemini-3.1-flash-image",
+            "label": "Nano Banana 2",
+            "backends": ["ai_studio", "vertex_ai"],
+            "description": "高速高质量生图与编辑，分镜与角色素材生成主力。",
+            "aspect_ratios": ["16:9", "9:16", "1:1", "4:3", "3:4"],
+            "sizes": ["512px", "1K", "2K", "4K"],
+            "est_usd_by_size": {"512px": 0.045, "1K": 0.067, "2K": 0.101, "4K": 0.151},
+        },
+        {
+            "id": "gemini-3.1-flash-lite-image",
+            "label": "Nano Banana 2 Lite",
+            "backends": ["ai_studio", "vertex_ai"],
+            "description": "极速轻量生图模型，适合快速草图与大量灵感试错。",
+            "aspect_ratios": ["16:9", "9:16", "1:1", "4:3", "3:4"],
+            "sizes": ["512px", "1K", "2K"],
+            "est_usd_by_size": {"512px": 0.02, "1K": 0.03, "2K": 0.05},
+        },
+        {
+            "id": "gemini-3-pro-image",
+            "label": "Nano Banana Pro",
+            "backends": ["ai_studio", "vertex_ai"],
+            "description": "专业摄影棚级细节与精准文字排版渲染。",
+            "aspect_ratios": ["16:9", "9:16", "1:1", "4:3", "3:4"],
+            "sizes": ["1K", "2K", "4K"],
+            "est_usd_by_size": {"1K": 0.12, "2K": 0.18, "4K": 0.24},
+        },
+    ],
+    "video": [
+        {
+            "id": "gemini-omni-1.2-flash",
+            "label": "Gemini Omni 1.2 Flash",
+            "backends": ["ai_studio"],
+            "description": "支持 3–15s 视频生成与编辑、首尾帧转场、多图参考及最长 30s 续写（含原生音频）。",
+            "aspect_ratios": ["16:9", "9:16"],
+            "resolutions": ["360p", "720p", "1080p", "4k"],
+            "min_duration": 3,
+            "max_duration": 15,
+            "default_duration": 8,
+            "supports_audio_toggle": False,
+            "est_usd_per_sec": {"360p": 0.023, "720p": 0.07, "1080p": 0.104, "4k": 0.209},
+        },
+        {
+            "id": "veo-3.1-generate-001",
+            "label": "Veo 3.1 (Vertex AI)",
+            "backends": ["vertex_ai"],
+            "description": "Vertex AI 旗舰电影级视频生成，支持首尾帧、参考图 Ingredients 与原生配音。",
+            "aspect_ratios": ["16:9", "9:16"],
+            "resolutions": ["720p", "1080p"],
+            "min_duration": 4,
+            "max_duration": 8,
+            "default_duration": 6,
+            "supports_audio_toggle": True,
+            "est_usd_per_sec_silent": 0.20,
+            "est_usd_per_sec_audio": 0.40,
+        },
+        {
+            "id": "veo-3.1-fast-generate-001",
+            "label": "Veo 3.1 Fast (Vertex AI)",
+            "backends": ["vertex_ai"],
+            "description": "Vertex AI 快速视频生成模型，适合分镜预演与高频迭代。",
+            "aspect_ratios": ["16:9", "9:16"],
+            "resolutions": ["720p", "1080p"],
+            "min_duration": 4,
+            "max_duration": 8,
+            "default_duration": 6,
+            "supports_audio_toggle": True,
+            "est_usd_per_sec_silent": 0.10,
+            "est_usd_per_sec_audio": 0.15,
+        },
+    ],
+    "music": [
+        {
+            "id": "lyria-3.5",
+            "label": "Lyria 3.5",
+            "backends": ["ai_studio", "vertex_ai"],
+            "description": "旗舰全曲音乐生成（含歌词与完整编曲结构），支持文生音乐与最多 10 张参考图配乐。",
+            "est_usd_per_request": 0.08,
+        },
+        {
+            "id": "lyria-3-clip-preview",
+            "label": "Lyria 3 Clip (30s)",
+            "backends": ["ai_studio", "vertex_ai"],
+            "description": "30 秒短配乐与循环背景音轨预览，适合配合视频片段快速配乐。",
+            "est_usd_per_request": 0.03,
+        },
+    ],
+}
+
+_MEDIA_BY_ID: dict[str, dict[str, Any]] = {
+    item["id"]: {**item, "kind": kind}
+    for kind, items in MEDIA_CATALOG.items()
+    for item in items
+}
+
+
+def get_media_model_info(model_id: str) -> Optional[dict[str, Any]]:
+    norm = normalize_model_id(model_id)
+    if norm in _MEDIA_BY_ID:
+        return dict(_MEDIA_BY_ID[norm])
+    return None
+
+
+def estimate_media_cost_usd(
+    kind: str,
+    model_id: str,
+    *,
+    duration_sec: int = 8,
+    resolution: str = "720p",
+    image_size: str = "1K",
+    count: int = 1,
+    generate_audio: bool = True,
+) -> float:
+    """Estimate USD cost for Image, Video, or Music generation."""
+    norm = normalize_model_id(model_id)
+    info = _MEDIA_BY_ID.get(norm)
+    n = max(1, int(count or 1))
+    k = (kind or "").strip().lower()
+
+    if k == "image":
+        if info and isinstance(info.get("est_usd_by_size"), dict):
+            unit = float(info["est_usd_by_size"].get(image_size, info["est_usd_by_size"].get("1K", 0.067)))
+        else:
+            unit = 0.067
+        return round(unit * n, 6)
+
+    if k == "video":
+        sec = max(1, int(duration_sec or 8))
+        res_key = (resolution or "720p").strip().lower()
+        if info:
+            if isinstance(info.get("est_usd_per_sec"), dict):
+                rate = float(info["est_usd_per_sec"].get(res_key, 0.07))
+                return round(rate * sec * n, 6)
+            rate = float(
+                info.get("est_usd_per_sec_audio", 0.40)
+                if generate_audio
+                else info.get("est_usd_per_sec_silent", 0.20)
+            )
+            return round(rate * sec * n, 6)
+        return round(0.07 * sec * n, 6)
+
+    if k == "music":
+        unit = float(info.get("est_usd_per_request", 0.08)) if info else 0.08
+        return round(unit * n, 6)
+
+    return 0.0

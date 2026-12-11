@@ -6,12 +6,12 @@
 
 <p>
   <strong>面向 Antigravity 的双模式 Vertex AI 与 Google AI Studio 工作台插件</strong><br />
-  <sub>GCP ADC / Service Account · AI Studio API Key · 流式 Playground · 本地 0600 密钥隔离 · 用量与费用估算</sub>
+  <sub>GCP ADC / Service Account · AI Studio API Key · 流式 Playground · Flow 风格媒体创作室 · 本地 0600 密钥隔离 · 用量估算</sub>
 </p>
 
 <p>
   <a href="https://github.com/Waterfa258/antigravity-vertex-studio/tags">
-    <img src="https://img.shields.io/badge/version-v0.2.0-1a73e8?style=flat-square" alt="Version" />
+    <img src="https://img.shields.io/badge/version-v0.3.0-1a73e8?style=flat-square" alt="Version" />
   </a>
   <a href="https://antigravity.google/">
     <img src="https://img.shields.io/badge/Antigravity-Plugin%20%2B%20MCP%20App-4285f4?style=flat-square&logo=google&logoColor=white" alt="Antigravity Plugin" />
@@ -49,6 +49,7 @@
 | :--- | :--- |
 | 🔀 **双模式统一接入** | 基于官方 [`google-genai`](https://pypi.org/project/google-genai/) 统一 SDK，一套面板同时兼容 **Google Cloud Vertex AI**（ADC / Service Account）与 **Google AI Studio**（API Key），顶部下拉框一键热切换 |
 | 💬 **原生内嵌 Playground** | 支持 Antigravity 右侧辅助面板（`aux_pane`）与左侧边栏全屏（`global`）双入口；支持流式输出、Thinking 思考过程折叠、`thinking_level` (`minimal`–`xhigh`)、Temperature / Top-P / System Instruction 调节 |
+| 🎬 **Flow 风格媒体创作室** | 内置分镜生图（Nano Banana）、视频生成（AI Studio `gemini-omni-1.2-flash` / Vertex AI `veo-3.1` 首尾帧转场与镜头续写）及 AI 配乐（`lyria-3.5` 看图配乐）；支持画廊一键串联首帧/尾帧/参考图、本地目录自动落盘与面板内分块试听播放 |
 | 🔍 **联网检索与结构化输出** | 一键开启 **Google Search Grounding**（附带可点击引用来源）与 **JSON Mode / JSON Schema** 结构化约束，支持拖拽上传代码、文档、图片与 PDF 附件 |
 | 🔗 **与 Antigravity 主对话联动** | 模型的优质回复可一键 **「附带到下次对话」**（`updateModelContext`）或 **「发送到主对话」**（`sendMessage`），把重型分析或特定模型推理拆给自己的云端配额处理 |
 | 🤖 **Agent 可调用的工具箱** | Antigravity Agent 可直接调用 `vertex_generate`、`vertex_count_tokens` 等工具，按你的指令把代码审查、长文档总结或批量提取路由到你自己的 GCP / AI Studio 账单 |
@@ -62,9 +63,9 @@
 ```mermaid
 flowchart LR
     A["Antigravity Agent / 侧边栏面板"] <-->|"MCP (stdio) + MCP App UI"| B["Vertex Studio Server"]
-    B -->|"读取脱敏配置与 0600 密钥"| C["本地 Plugin Data (settings / secrets / sessions / usage)"]
-    B <-->|"vertexai=True (ADC / Service Account)"| D["Google Cloud Vertex AI"]
-    B <-->|"vertexai=False (API Key)"| E["Google AI Studio (Gemini Developer API)"]
+    B -->|"读取脱敏配置与 0600 密钥"| C["本地 Plugin Data (settings / secrets / sessions / usage / media)"]
+    B <-->|"vertexai=True (Gemini / Nano Banana / Veo 3.1 / Lyria)"| D["Google Cloud Vertex AI"]
+    B <-->|"vertexai=False (Gemini / Nano Banana / Omni 1.2 / Lyria)"| E["Google AI Studio (Gemini Developer API)"]
 ```
 
 ---
@@ -117,6 +118,7 @@ git clone https://github.com/Waterfa258/antigravity-vertex-studio.git ~/.gemini/
 - *“打开 Vertex Studio 面板，帮我检查当前配置与本月估算用量。”*
 - *“先用 Vertex Studio 估算一下分析 `server/engine.py` 需要多少输入 Token。”*
 - *“用 Vertex Studio 调用 `gemini-3.8-flash` 帮我总结这几个文件，并按 JSON 格式返回接口清单。”*
+- *“用 Vertex Studio 生成一张赛博朋克霓虹雨夜电影感 16:9 分镜图，再基于它生成一段 6 秒推镜视频并配乐。”*
 - *“把 Vertex Studio 的默认激活配置切换到 AI Studio。”*
 
 ---
@@ -133,10 +135,16 @@ git clone https://github.com/Waterfa258/antigravity-vertex-studio.git ~/.gemini/
 | `vertex_generate` | 使用指定或当前激活配置运行提示词（支持本地 `file_paths`、Thinking、Search Grounding 与 JSON Schema） |
 | `vertex_count_tokens` | 预先计算提示词及本地文件附件的输入 Token 数与预估成本 |
 | `vertex_switch_profile` | 按配置 ID 或名称热切换当前默认激活的配置 |
+| `vertex_generate_image` | 使用 Nano Banana 等模型生成或编辑分镜图（支持参考图、比例与分辨率，默认保存到媒体目录） |
+| `vertex_generate_video` | 使用 `gemini-omni-1.2-flash`（AI Studio）或 `veo-3.1`（Vertex AI）生成/续写视频，支持首尾帧转场与参考图 |
+| `vertex_generate_music` | 使用 `lyria-3.5` / `lyria-3-clip-preview` 根据风格提示、分段歌词及最多 10 张参考图创作音乐 |
 
 ### 面板专用工具（App-only，对模型不可见）
 
-`app_get_snapshot`、`app_save_profile`、`app_delete_profile`、`app_test_profile`、`app_chat_job`、`app_manage_session`、`app_clear_usage` —— 确保 API Key 与实时交互状态隔离在面板与本地服务端之间。
+`app_get_snapshot`、`app_save_profile`、`app_delete_profile`、`app_test_profile`、`app_chat_job`、`app_manage_session`、`app_clear_usage`、`app_media_job`、`app_get_media_chunk`、`app_delete_media`、`app_set_media_dir` —— 确保 API Key 与实时交互/媒体二进制数据隔离在面板与本地服务端之间。
+
+> [!NOTE]
+> Google Flow 网页端产品（`labs.google/flow`）本身未开放公共 API，面板中的 **媒体创作室** 底层调用你的 **Vertex AI / Google AI Studio API 配额**（扣减对应云端或 API 账单，而非网页端 Flow Credits）；面板右上角同时保留了前往 Flow 网页版的快捷入口。
 
 ---
 
@@ -161,5 +169,6 @@ npm --prefix ui run build
 
 - **Dual Backend**: Seamlessly switch between **Google Cloud Vertex AI** (`gcloud` ADC or Service Account JSON) and **Google AI Studio** (Gemini API Key).
 - **Integrated Playground**: Side-pane and full-page UI featuring streaming responses, collapsible thinking summaries, `thinking_level` control, Google Search grounding, JSON Schema structured output, file attachments, and one-click Antigravity context/message bridging.
+- **Flow-Style Media Studio**: Generate storyboard images (Nano Banana), videos (Gemini Omni 1.2 Flash on AI Studio or Veo 3.1 on Vertex AI with first/last frame transitions, ingredients, and extension), and AI music (Lyria 3.5), with local auto-save (`~/Downloads/vertex-studio-media/`) and in-panel chunked playback. *(Note: Media Studio engines run on your configured Vertex AI / AI Studio API quota, not consumer web Flow Credits.)*
 - **Security First**: API keys are handled exclusively via app-only tools and persisted locally in `secrets.json` (`0600` permissions), never entering the chat trajectory.
-- **Usage & Cost Tracking**: Local breakdown by month, profile, model, and source (`Playground` vs `Agent`), with optional monthly budget alerts.
+- **Usage & Cost Tracking**: Local breakdown by month, profile, model, and source (`Playground` vs `Media Studio` vs `Agent`), with optional monthly budget alerts.

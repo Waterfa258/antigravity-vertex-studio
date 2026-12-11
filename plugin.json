@@ -1,14 +1,14 @@
 {
   "name": "vertex-studio",
   "displayName": "Vertex Studio",
-  "description": "Dual-mode Vertex AI (Google Cloud ADC / Service Account) and Google AI Studio (API Key) workbench & MCP toolset for Antigravity: interactive Playground, multi-profile switching, token/USD cost estimation, and Agent-callable Gemini tools.",
-  "version": "0.2.0",
+  "description": "Dual-mode Vertex AI (Google Cloud ADC / Service Account) and Google AI Studio (API Key) workbench & MCP toolset for Antigravity: interactive Playground, Flow-style Media Studio (Nano Banana image, Omni 1.2 Flash / Veo 3.1 video, Lyria 3.5 music), multi-profile switching, token/USD cost estimation, and Agent-callable Gemini tools.",
+  "version": "0.3.0",
   "homepage": "https://github.com/Waterfa258/antigravity-vertex-studio",
   "repository": "https://github.com/Waterfa258/antigravity-vertex-studio",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "打开 Vertex Studio 面板，接入我的 Vertex AI 或 Google AI Studio 账号并测试连接",
-    "用 Vertex Studio 调用 Gemini 模型分析当前工作区里的代码或文档",
-    "查看 Vertex Studio 本月 Token 与费用统计，切换默认后端配置或模型"
+    "用 Vertex Studio 媒体创作室生成分镜图、Omni/Veo 视频或 Lyria AI 配乐",
+    "用 Vertex Studio 调用 Gemini 模型分析当前工作区里的代码或文档并统计本月费用"
   ]
 }

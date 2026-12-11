@@ -308,7 +308,10 @@ class GenAIEngine:
         self._client_factory = client_factory or Client
 
     def build_client(
-        self, profile: dict[str, Any], api_key_override: Optional[str] = None
+        self,
+        profile: dict[str, Any],
+        api_key_override: Optional[str] = None,
+        http_options: Optional[Any] = None,
     ) -> tuple[Any, dict[str, str]]:
         mode = profile.get("mode") or "vertex_ai"
         if mode == "ai_studio":
@@ -326,7 +329,10 @@ class GenAIEngine:
                 raise EngineConfigError(
                     "当前 Google AI Studio 配置尚未设置 API Key。请在 Vertex Studio「配置与连接」页填入你的 API Key。"
                 )
-            client = self._client_factory(vertexai=False, api_key=raw_key)
+            client_kwargs: dict[str, Any] = {"vertexai": False, "api_key": raw_key}
+            if http_options is not None:
+                client_kwargs["http_options"] = http_options
+            client = self._client_factory(**client_kwargs)
             return client, {"mode": "ai_studio", "auth_info": "API Key"}
 
         # Vertex AI mode
@@ -372,12 +378,15 @@ class GenAIEngine:
                 "Vertex AI 模式需要填写 Google Cloud Project ID（当前配置与 ADC 中均未检测到项目 ID）。"
             )
 
-        client = self._client_factory(
-            vertexai=True,
-            project=resolved_project,
-            location=location,
-            credentials=creds,
-        )
+        client_kwargs_v: dict[str, Any] = {
+            "vertexai": True,
+            "project": resolved_project,
+            "location": location,
+            "credentials": creds,
+        }
+        if http_options is not None:
+            client_kwargs_v["http_options"] = http_options
+        client = self._client_factory(**client_kwargs_v)
         return client, {
             "mode": "vertex_ai",
             "project": resolved_project,

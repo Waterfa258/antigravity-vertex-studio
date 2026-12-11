@@ -1,6 +1,6 @@
 [project]
 name = "vertex-studio-mcp"
-version = "0.2.0"
+version = "0.3.0"
 description = "Dual-mode Vertex AI and Google AI Studio workbench & MCP server for Antigravity"
 requires-python = ">=3.12"
 dependencies = [

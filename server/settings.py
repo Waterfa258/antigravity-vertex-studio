@@ -12,10 +12,12 @@ from catalog import DEFAULT_MODEL
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DATA_DIR = Path.home() / ".gemini" / "config" / "plugin-data" / "vertex-studio"
+DEFAULT_MEDIA_DIR = Path.home() / "Downloads" / "vertex-studio-media"
 
 MAX_SESSIONS = 50
 MAX_MESSAGES_PER_SESSION = 120
 MAX_USAGE_RECORDS = 1000
+MAX_MEDIA_ITEMS = 200
 
 _io_lock = threading.Lock()
 _custom_data_dir: Optional[Path] = None
@@ -76,6 +78,10 @@ def _sessions_path() -> Path:
 
 def _usage_path() -> Path:
     return get_data_dir() / "usage.json"
+
+
+def _media_path() -> Path:
+    return get_data_dir() / "media.json"
 
 
 def _read_json_unlocked(path: Path, default: dict[str, Any]) -> dict[str, Any]:
@@ -164,11 +170,19 @@ def load_settings() -> dict[str, Any]:
             active_id = profiles[0]["id"] if profiles else None
         elif not active_id and profiles:
             active_id = profiles[0]["id"]
-        return {"active_profile_id": active_id, "profiles": profiles}
+        media_dir = str(data.get("media_output_dir") or "").strip()
+        return {
+            "active_profile_id": active_id,
+            "profiles": profiles,
+            "media_output_dir": media_dir,
+        }
 
 
 def save_settings(settings: dict[str, Any]) -> dict[str, Any]:
     with _io_lock:
+        existing = _read_json_unlocked(
+            _settings_path(), {"active_profile_id": None, "profiles": [], "media_output_dir": ""}
+        )
         profiles = [
             _normalize_profile(p)
             for p in (settings.get("profiles") or [])
@@ -179,9 +193,35 @@ def save_settings(settings: dict[str, Any]) -> dict[str, Any]:
             active_id = profiles[0]["id"] if profiles else None
         elif not active_id and profiles:
             active_id = profiles[0]["id"]
-        cleaned = {"active_profile_id": active_id, "profiles": profiles}
+        media_dir = (
+            str(settings["media_output_dir"]).strip()
+            if "media_output_dir" in settings and settings["media_output_dir"] is not None
+            else str(existing.get("media_output_dir") or "").strip()
+        )
+        cleaned = {
+            "active_profile_id": active_id,
+            "profiles": profiles,
+            "media_output_dir": media_dir,
+        }
         _write_json_atomic_unlocked(_settings_path(), cleaned)
         return cleaned
+
+
+def get_media_output_dir() -> Path:
+    settings = load_settings()
+    raw = str(settings.get("media_output_dir") or "").strip()
+    target = Path(raw).expanduser().resolve() if raw else DEFAULT_MEDIA_DIR
+    return target
+
+
+def set_media_output_dir(output_dir: str) -> Path:
+    cleaned = str(output_dir or "").strip()
+    target = Path(cleaned).expanduser().resolve() if cleaned else DEFAULT_MEDIA_DIR
+    target.mkdir(parents=True, exist_ok=True)
+    settings = load_settings()
+    settings["media_output_dir"] = str(target)
+    save_settings(settings)
+    return target
 
 
 def _load_secrets_unlocked() -> dict[str, Any]:
@@ -612,6 +652,7 @@ def summarize_usage(
     totals = {
         "calls": 0,
         "playground_calls": 0,
+        "media_calls": 0,
         "agent_calls": 0,
         "input_tokens": 0,
         "output_tokens": 0,
@@ -648,6 +689,8 @@ def summarize_usage(
         totals["calls"] += 1
         if src == "agent":
             totals["agent_calls"] += 1
+        elif src == "media_studio":
+            totals["media_calls"] += 1
         else:
             totals["playground_calls"] += 1
         totals["input_tokens"] += in_t
@@ -716,3 +759,92 @@ def summarize_usage(
         "by_model": by_model,
         "recent_records": recent_records,
     }
+
+
+def list_media_items() -> list[dict[str, Any]]:
+    with _io_lock:
+        store = _read_json_unlocked(_media_path(), {"items": []})
+        items = [x for x in (store.get("items") or []) if isinstance(x, dict) and x.get("id")]
+    enriched: list[dict[str, Any]] = []
+    for item in reversed(items):
+        fp = str(item.get("file_path") or "")
+        exists = False
+        if fp:
+            try:
+                exists = Path(fp).is_file()
+            except OSError:
+                exists = False
+        enriched.append({**item, "file_exists": exists})
+    return enriched
+
+
+def append_media_item(item: dict[str, Any]) -> dict[str, Any]:
+    with _io_lock:
+        store = _read_json_unlocked(_media_path(), {"items": []})
+        items = [x for x in (store.get("items") or []) if isinstance(x, dict) and x.get("id")]
+        entry = {
+            "id": str(item.get("id") or uuid.uuid4().hex[:12]),
+            "kind": str(item.get("kind") or "image"),
+            "model": str(item.get("model") or ""),
+            "mode": str(item.get("mode") or "vertex_ai"),
+            "profile_id": str(item.get("profile_id") or ""),
+            "profile_label": str(item.get("profile_label") or ""),
+            "prompt": str(item.get("prompt") or "")[:600],
+            "file_path": str(item.get("file_path") or ""),
+            "filename": str(item.get("filename") or ""),
+            "mime_type": str(item.get("mime_type") or ""),
+            "size_bytes": int(item.get("size_bytes") or 0),
+            "aspect_ratio": str(item.get("aspect_ratio") or ""),
+            "resolution": str(item.get("resolution") or ""),
+            "duration_sec": int(item.get("duration_sec") or 0),
+            "interaction_id": str(item.get("interaction_id") or ""),
+            "lyrics": str(item.get("lyrics") or "")[:4000],
+            "cost_usd": round(float(item.get("cost_usd") or 0.0), 6),
+            "created_at": str(item.get("created_at") or utc_now_iso()),
+        }
+        items.append(entry)
+        store["items"] = items[-MAX_MEDIA_ITEMS:]
+        _write_json_atomic_unlocked(_media_path(), store)
+        return {**entry, "file_exists": bool(entry["file_path"])}
+
+
+def get_media_item(media_id: str) -> Optional[dict[str, Any]]:
+    needle = (media_id or "").strip()
+    if not needle:
+        return None
+    with _io_lock:
+        store = _read_json_unlocked(_media_path(), {"items": []})
+        items = [x for x in (store.get("items") or []) if isinstance(x, dict)]
+    for item in items:
+        if item.get("id") == needle:
+            return dict(item)
+    return None
+
+
+def delete_media_item(media_id: str, delete_file: bool = False) -> bool:
+    needle = (media_id or "").strip()
+    if not needle:
+        return False
+    removed: Optional[dict[str, Any]] = None
+    with _io_lock:
+        store = _read_json_unlocked(_media_path(), {"items": []})
+        items = [x for x in (store.get("items") or []) if isinstance(x, dict)]
+        kept: list[dict[str, Any]] = []
+        for item in items:
+            if item.get("id") == needle and removed is None:
+                removed = item
+            else:
+                kept.append(item)
+        if removed is None:
+            return False
+        store["items"] = kept
+        _write_json_atomic_unlocked(_media_path(), store)
+
+    if delete_file and removed.get("file_path"):
+        try:
+            p = Path(str(removed["file_path"]))
+            if p.is_file():
+                p.unlink()
+        except OSError:
+            pass
+    return True

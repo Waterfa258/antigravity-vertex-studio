@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -16,27 +17,34 @@ SERVER_DIR = Path(__file__).resolve().parent
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
-from catalog import DEFAULT_MODEL, MODEL_CATALOG, VERTEX_LOCATIONS  # noqa: E402
+from catalog import DEFAULT_MODEL, MEDIA_CATALOG, MODEL_CATALOG, VERTEX_LOCATIONS  # noqa: E402
 from engine import ChatStreamJob, GenAIEngine, StreamingJobManager  # noqa: E402
+from media_engine import MediaEngine, MediaJob, MediaJobManager  # noqa: E402
 from settings import (  # noqa: E402
     PLUGIN_ROOT,
+    append_media_item,
     append_session_messages,
     append_usage_record,
     clear_session,
     clear_usage_records,
     create_session,
+    delete_media_item,
     delete_profile,
     delete_session,
     detect_local_env_hints,
     get_active_session,
     get_api_key,
     get_masked_profiles,
+    get_media_item,
+    get_media_output_dir,
+    list_media_items,
     list_sessions_summary,
     load_settings,
     resolve_profile,
     save_profile,
     select_session,
     set_data_dir,
+    set_media_output_dir,
     summarize_usage,
     switch_active_profile,
     update_session_config,
@@ -118,6 +126,40 @@ def _on_stream_job_finished(job: ChatStreamJob) -> None:
 
 
 job_manager = StreamingJobManager(engine=engine, on_finished=_on_stream_job_finished)
+media_engine = MediaEngine(genai_engine=engine, output_dir_fn=get_media_output_dir)
+
+
+def _on_media_job_finished(job: MediaJob) -> None:
+    """Persist completed Media Studio outputs & usage record."""
+    if not job.items or job.cancel_event.is_set():
+        return
+    saved: list[dict[str, Any]] = []
+    for item in job.items:
+        saved.append(append_media_item(item))
+    job.items = saved
+    append_usage_record(
+        {
+            "profile_id": job.profile_id,
+            "profile_label": job.profile_label,
+            "mode": job.mode,
+            "model": job.model,
+            "source": "media_studio",
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "thought_tokens": 0,
+            "cached_tokens": 0,
+            "total_tokens": 0,
+            "estimated_cost_usd": job.cost_usd,
+            "latency_ms": job.to_view()["latency_ms"],
+            "ok": True,
+            "prompt_preview": f"[{job.kind}] {job.prompt}",
+        }
+    )
+
+
+media_job_manager = MediaJobManager(
+    media_engine=media_engine, on_finished=_on_media_job_finished
+)
 
 
 def _collect_snapshot(
@@ -140,10 +182,13 @@ def _collect_snapshot(
         "active_session": active_session,
         "sessions": sessions_summary,
         "usage": usage_summary,
+        "media_output_dir": str(get_media_output_dir()),
+        "media_items": list_media_items()[:60],
         "catalog": {
             "default_model": DEFAULT_MODEL,
             "models": MODEL_CATALOG,
             "vertex_locations": VERTEX_LOCATIONS,
+            "media": MEDIA_CATALOG,
         },
         "env_hints": env_hints,
         "notice": notice,
@@ -403,6 +448,167 @@ async def vertex_switch_profile(profile: str) -> types.CallToolResult:
     )
 
 
+def _record_agent_media(res: dict[str, Any], prompt: str) -> list[dict[str, Any]]:
+    saved = [append_media_item(it) for it in res.get("items") or []]
+    res["items"] = saved
+    append_usage_record(
+        {
+            "profile_id": res["profile_id"],
+            "profile_label": res["profile_label"],
+            "mode": res["mode"],
+            "model": res["model"],
+            "source": "agent",
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "thought_tokens": 0,
+            "cached_tokens": 0,
+            "total_tokens": 0,
+            "estimated_cost_usd": res.get("cost_usd", 0.0),
+            "latency_ms": res.get("latency_ms", 0),
+            "ok": True,
+            "prompt_preview": f"[{res['kind']}] {prompt}",
+        }
+    )
+    return saved
+
+
+@mcp.tool(
+    name="vertex_generate_image",
+    title="Generate Image with Nano Banana",
+    description="Generate or edit an image using Nano Banana models (gemini-nano-banana-2.1, gemini-3.1-flash-image, gemini-3.1-flash-lite-image, gemini-3-pro-image) on Vertex AI or AI Studio, saving locally and returning the saved file path.",
+    meta=MODEL_AND_APP_META,
+)
+async def vertex_generate_image(
+    prompt: str,
+    model: str = "",
+    aspect_ratio: str = "16:9",
+    image_size: str = "1K",
+    reference_images: Optional[list[str]] = None,
+    output_path: str = "",
+    profile: str = "",
+) -> types.CallToolResult:
+    resolved = await asyncio.to_thread(resolve_profile, profile)
+    if resolved is None:
+        return _error_result("尚未配置任何连接，请先打开 Vertex Studio 面板新增配置。")
+    try:
+        res = await asyncio.to_thread(
+            media_engine.generate_image,
+            resolved,
+            prompt,
+            model=model,
+            aspect_ratio=aspect_ratio,
+            image_size=image_size,
+            reference_images=reference_images,
+            output_path=output_path,
+        )
+        saved = await asyncio.to_thread(_record_agent_media, res, prompt)
+    except Exception as exc:
+        return _error_result(f"生图失败：{exc}")
+
+    lines = [
+        f"[{res['profile_label']} · {res['mode']} · {res['model']}] 已生成 {len(saved)} 张图像 · est=${res['cost_usd']:.4f} · {res['latency_ms']}ms"
+    ]
+    for it in saved:
+        lines.append(f"- {it['file_path']} ({it['aspect_ratio']}, {it['resolution']}, {it['size_bytes']:,} bytes)")
+    if res.get("text"):
+        lines.extend(["", res["text"]])
+    return _ok_result("\n".join(lines), res)
+
+
+@mcp.tool(
+    name="vertex_generate_video",
+    title="Generate Video with Omni / Veo",
+    description="Generate or extend a video with Gemini Omni 1.2 Flash (AI Studio) or Veo 3.1 (Vertex AI). Supports first_frame, last_frame transitions, reference_images, extend_video, and previous_interaction_id.",
+    meta=MODEL_AND_APP_META,
+)
+async def vertex_generate_video(
+    prompt: str,
+    model: str = "",
+    aspect_ratio: str = "16:9",
+    resolution: str = "720p",
+    duration_sec: int = 8,
+    first_frame: str = "",
+    last_frame: str = "",
+    reference_images: Optional[list[str]] = None,
+    extend_video: str = "",
+    previous_interaction_id: str = "",
+    generate_audio: bool = True,
+    output_path: str = "",
+    profile: str = "",
+) -> types.CallToolResult:
+    resolved = await asyncio.to_thread(resolve_profile, profile)
+    if resolved is None:
+        return _error_result("尚未配置任何连接，请先打开 Vertex Studio 面板新增配置。")
+    try:
+        res = await asyncio.to_thread(
+            media_engine.generate_video,
+            resolved,
+            prompt,
+            model=model,
+            aspect_ratio=aspect_ratio,
+            resolution=resolution,
+            duration_sec=duration_sec,
+            first_frame=first_frame or None,
+            last_frame=last_frame or None,
+            reference_images=reference_images,
+            extend_video=extend_video or None,
+            previous_interaction_id=previous_interaction_id,
+            generate_audio=generate_audio,
+            output_path=output_path,
+        )
+        saved = await asyncio.to_thread(_record_agent_media, res, prompt)
+    except Exception as exc:
+        return _error_result(f"视频生成失败：{exc}")
+
+    it = saved[0]
+    lines = [
+        f"[{res['profile_label']} · {res['mode']} · {res['model']}] 视频生成完成 · {it['resolution']} · {it['duration_sec']}s · est=${res['cost_usd']:.4f} · {res['latency_ms']}ms",
+        f"- 文件路径: {it['file_path']} ({it['size_bytes']:,} bytes)",
+    ]
+    if it.get("interaction_id"):
+        lines.append(f"- interaction_id: {it['interaction_id']} (可用于续写)")
+    return _ok_result("\n".join(lines), res)
+
+
+@mcp.tool(
+    name="vertex_generate_music",
+    title="Generate Music with Lyria",
+    description="Generate full songs or 30s clips (with optional lyrics and up to 10 reference images) using Lyria 3.5 or Lyria 3 Clip.",
+    meta=MODEL_AND_APP_META,
+)
+async def vertex_generate_music(
+    prompt: str,
+    model: str = "lyria-3.5",
+    reference_images: Optional[list[str]] = None,
+    output_path: str = "",
+    profile: str = "",
+) -> types.CallToolResult:
+    resolved = await asyncio.to_thread(resolve_profile, profile)
+    if resolved is None:
+        return _error_result("尚未配置任何连接，请先打开 Vertex Studio 面板新增配置。")
+    try:
+        res = await asyncio.to_thread(
+            media_engine.generate_music,
+            resolved,
+            prompt,
+            model=model,
+            reference_images=reference_images,
+            output_path=output_path,
+        )
+        saved = await asyncio.to_thread(_record_agent_media, res, prompt)
+    except Exception as exc:
+        return _error_result(f"音乐生成失败：{exc}")
+
+    it = saved[0]
+    lines = [
+        f"[{res['profile_label']} · {res['mode']} · {res['model']}] 音乐生成完成 · est=${res['cost_usd']:.4f} · {res['latency_ms']}ms",
+        f"- 音频路径: {it['file_path']} ({it['size_bytes']:,} bytes)",
+    ]
+    if it.get("lyrics"):
+        lines.extend(["", "**歌词 / 结构说明**", it["lyrics"][:1200]])
+    return _ok_result("\n".join(lines), res)
+
+
 # ---------------------------------------------------------------------------
 # App-only tools (hidden from the model; keep secrets out of chat trajectory)
 # ---------------------------------------------------------------------------
@@ -638,6 +844,185 @@ async def app_clear_usage() -> types.CallToolResult:
     await asyncio.to_thread(clear_usage_records)
     snap = await asyncio.to_thread(_collect_snapshot, notice="已清空本地用量统计记录")
     return _ok_result("Cleared usage logs", snap)
+
+
+def _resolve_media_path_or_raise(media_id: str) -> dict[str, Any]:
+    item = get_media_item(media_id)
+    if item is None:
+        raise ValueError(f"找不到媒体记录：{media_id}")
+    fp = Path(str(item.get("file_path") or ""))
+    if not fp.is_file():
+        raise ValueError(f"媒体文件已不存在：{fp}")
+    return item
+
+
+@mcp.tool(
+    name="app_media_job",
+    title="Manage Media Studio Async Job",
+    description="App-only tool for Image / Video / Music generation jobs: start, poll, cancel.",
+    meta=APP_ONLY_META,
+)
+async def app_media_job(
+    action: Literal["start", "poll", "cancel"],
+    job_id: str = "",
+    kind: Literal["image", "video", "music"] = "image",
+    prompt: str = "",
+    model: str = "",
+    profile_id: str = "",
+    params: Optional[dict[str, Any]] = None,
+    reference_media_ids: Optional[list[str]] = None,
+    first_frame_media_id: str = "",
+    last_frame_media_id: str = "",
+    extend_media_id: str = "",
+    inline_files: Optional[list[dict[str, Any]]] = None,
+) -> types.CallToolResult:
+    act = (action or "").strip().lower()
+    if act == "start":
+        resolved = await asyncio.to_thread(resolve_profile, profile_id)
+        if resolved is None:
+            return _error_result("请先在「配置与连接」页面添加至少一个 Vertex AI 或 Google AI Studio 配置。")
+        kw: dict[str, Any] = dict(params or {})
+        try:
+            refs: list[Any] = []
+            for mid in reference_media_ids or []:
+                if mid and mid.strip():
+                    item = await asyncio.to_thread(_resolve_media_path_or_raise, mid.strip())
+                    refs.append(item["file_path"])
+            for inline_obj in inline_files or []:
+                if isinstance(inline_obj, dict):
+                    refs.append(inline_obj)
+            if refs:
+                kw["reference_images"] = refs
+
+            if first_frame_media_id.strip():
+                f1 = await asyncio.to_thread(
+                    _resolve_media_path_or_raise, first_frame_media_id.strip()
+                )
+                kw["first_frame"] = f1["file_path"]
+            if last_frame_media_id.strip():
+                f2 = await asyncio.to_thread(
+                    _resolve_media_path_or_raise, last_frame_media_id.strip()
+                )
+                kw["last_frame"] = f2["file_path"]
+            if extend_media_id.strip():
+                ext_item = await asyncio.to_thread(
+                    _resolve_media_path_or_raise, extend_media_id.strip()
+                )
+                if (
+                    ext_item.get("interaction_id")
+                    and resolved.get("mode") == "ai_studio"
+                    and not kw.get("previous_interaction_id")
+                ):
+                    kw["previous_interaction_id"] = ext_item["interaction_id"]
+                else:
+                    kw["extend_video"] = ext_item["file_path"]
+
+            view = await asyncio.to_thread(
+                media_job_manager.start_job,
+                kind=kind,
+                profile=resolved,
+                prompt=prompt,
+                model=model,
+                kwargs=kw,
+            )
+            return _ok_result(f"Started media job {view['job_id']}", view)
+        except Exception as exc:
+            return _error_result(f"启动媒体生成失败：{exc}")
+
+    if act == "poll":
+        try:
+            view = await asyncio.to_thread(media_job_manager.get_job_view, job_id)
+            if view.get("finished"):
+                view["snapshot"] = await asyncio.to_thread(_collect_snapshot)
+            return _ok_result(f"Media job {job_id}: {view['status']}", view)
+        except Exception as exc:
+            return _error_result(f"轮询媒体任务失败：{exc}")
+
+    if act == "cancel":
+        try:
+            view = await asyncio.to_thread(media_job_manager.cancel_job, job_id)
+            view["snapshot"] = await asyncio.to_thread(_collect_snapshot)
+            return _ok_result(f"Cancelled media job {job_id}", view)
+        except Exception as exc:
+            return _error_result(f"取消媒体任务失败：{exc}")
+
+    return _error_result(f"不支持的媒体任务操作：{action}")
+
+
+@mcp.tool(
+    name="app_get_media_chunk",
+    title="Read Generated Media Chunk",
+    description="App-only tool that reads a base64 chunk of a generated media file tracked in media.json (stays well below 1 MiB).",
+    meta=APP_ONLY_META,
+)
+async def app_get_media_chunk(
+    media_id: str,
+    offset: int = 0,
+    chunk_size: int = 450_000,
+) -> types.CallToolResult:
+    try:
+        item = await asyncio.to_thread(_resolve_media_path_or_raise, media_id)
+        fp = Path(str(item["file_path"]))
+        safe_offset = max(0, int(offset or 0))
+        safe_size = min(600_000, max(1, int(chunk_size or 450_000)))
+
+        def _read_chunk() -> tuple[int, bytes]:
+            total = fp.stat().st_size
+            with fp.open("rb") as fh:
+                fh.seek(safe_offset)
+                data = fh.read(safe_size)
+            return total, data
+
+        total_bytes, raw = await asyncio.to_thread(_read_chunk)
+        next_offset = safe_offset + len(raw)
+        done = next_offset >= total_bytes or len(raw) == 0
+        payload = {
+            "media_id": media_id,
+            "mime_type": item.get("mime_type") or "application/octet-stream",
+            "total_bytes": total_bytes,
+            "offset": safe_offset,
+            "next_offset": next_offset,
+            "done": done,
+            "chunk_base64": base64.b64encode(raw).decode("ascii"),
+        }
+        return _ok_result(f"Chunk {safe_offset}-{next_offset}/{total_bytes}", payload)
+    except Exception as exc:
+        return _error_result(f"读取媒体预览失败：{exc}")
+
+
+@mcp.tool(
+    name="app_delete_media",
+    title="Delete Media Item",
+    description="App-only tool for deleting a generated media entry (and optionally its local file).",
+    meta=APP_ONLY_META,
+)
+async def app_delete_media(
+    media_id: str,
+    delete_file: bool = False,
+) -> types.CallToolResult:
+    ok = await asyncio.to_thread(delete_media_item, media_id, delete_file=delete_file)
+    if not ok:
+        return _error_result(f"找不到媒体记录：{media_id}")
+    notice = "已删除记录与本地文件" if delete_file else "已移除历史记录"
+    snap = await asyncio.to_thread(_collect_snapshot, notice=notice)
+    return _ok_result("Deleted media item", snap)
+
+
+@mcp.tool(
+    name="app_set_media_dir",
+    title="Set Media Output Directory",
+    description="App-only tool for setting the local output directory for generated images, videos, and music.",
+    meta=APP_ONLY_META,
+)
+async def app_set_media_dir(output_dir: str) -> types.CallToolResult:
+    try:
+        target = await asyncio.to_thread(set_media_output_dir, output_dir)
+    except Exception as exc:
+        return _error_result(f"设置输出目录失败：{exc}")
+    snap = await asyncio.to_thread(
+        _collect_snapshot, notice=f"已更新媒体输出目录：{target}"
+    )
+    return _ok_result(f"Media dir set to {target}", snap)
 
 
 def main() -> None:

@@ -14,16 +14,20 @@ import {
 } from "./store.js";
 import type {
   ActiveTab,
+  MediaChunkResponse,
+  MediaJobView,
+  MediaKind,
   PendingAttachment,
   ProfileMode,
   Snapshot,
   StreamJobView,
 } from "./types.js";
+import { renderMediaView } from "./views/media.js";
 import { renderPlaygroundView } from "./views/playground.js";
 import { renderProfilesView } from "./views/profiles.js";
 import { renderUsageView } from "./views/usage.js";
 
-const app = new App({ name: "Vertex Studio", version: "0.2.0" }, {});
+const app = new App({ name: "Vertex Studio", version: "0.3.0" }, {});
 
 function showToast(msg: string, type: "info" | "success" | "error" = "info"): void {
   state.toastMessage = msg;
@@ -66,6 +70,29 @@ function decodeB64Utf8(b64: string): string {
   return decodeURIComponent(escape(atob(b64)));
 }
 
+function syncVideoDraftToModel(snap: Snapshot, modelId: string): void {
+  const models = snap.catalog.media?.video || [];
+  const d = state.mediaVideoDraft;
+  d.model = modelId;
+  const info = models.find((m) => m.id === modelId);
+  if (!info) return;
+
+  const isOmni = modelId.includes("omni");
+  const hasTransitionOrExtend =
+    (Boolean(d.first_frame_media_id) && Boolean(d.last_frame_media_id)) ||
+    Boolean(d.extend_media_id);
+  const effectiveMax = isOmni && hasTransitionOrExtend ? 10 : info.max_duration;
+  const clampedDur = Math.max(info.min_duration, Math.min(effectiveMax, d.duration_sec));
+  d.duration_sec = clampedDur;
+
+  if (info.aspect_ratios.length > 0 && !info.aspect_ratios.includes(d.aspect_ratio)) {
+    d.aspect_ratio = info.aspect_ratios[0];
+  }
+  if (info.resolutions.length > 0 && !info.resolutions.includes(d.resolution)) {
+    d.resolution = info.resolutions[0];
+  }
+}
+
 function applySnapshot(snap: Snapshot, forceSyncConfig = false): void {
   state.snapshot = snap;
   if (snap.last_test) {
@@ -83,6 +110,20 @@ function applySnapshot(snap: Snapshot, forceSyncConfig = false): void {
     state.lastSyncedSessionId = sess.id;
     const known = snap.catalog.models.some((m) => m.id === sess.config.model);
     state.customModelDraft = known ? "" : sess.config.model;
+  }
+  if (!state.mediaDirEditing && snap.media_output_dir) {
+    state.mediaDirDraft = snap.media_output_dir;
+  }
+  const activeMode = snap.active_profile?.mode;
+  const videoModels = snap.catalog.media?.video || [];
+  if (activeMode && videoModels.length > 0 && !state.activeMediaJob) {
+    const curVid = videoModels.find((m) => m.id === state.mediaVideoDraft.model);
+    if (!curVid || !curVid.backends.includes(activeMode)) {
+      const compat = videoModels.find((m) => m.backends.includes(activeMode));
+      if (compat) {
+        syncVideoDraftToModel(snap, compat.id);
+      }
+    }
   }
   if (snap.notice) {
     showToast(snap.notice, "success");
@@ -229,6 +270,230 @@ async function handleStopChat(): Promise<void> {
   } catch (err) {
     showToast(err instanceof Error ? err.message : String(err), "error");
   }
+}
+
+function stopMediaPolling(): void {
+  if (state.mediaPollTimer !== null) {
+    window.clearInterval(state.mediaPollTimer);
+    state.mediaPollTimer = null;
+  }
+}
+
+function decodeBase64Bytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+async function loadMediaBlobUrl(mediaId: string): Promise<void> {
+  if (!mediaId || state.mediaBlobUrls[mediaId] || state.loadingMediaIds[mediaId]) {
+    return;
+  }
+  state.loadingMediaIds = { ...state.loadingMediaIds, [mediaId]: true };
+  render();
+  try {
+    const parts: Uint8Array[] = [];
+    let offset = 0;
+    let totalBytes = 0;
+    let mimeType = "application/octet-stream";
+
+    for (let guard = 0; guard < 120; guard += 1) {
+      const res = (await callTool("app_get_media_chunk", {
+        media_id: mediaId,
+        offset,
+        chunk_size: 450000,
+      })) as { structuredContent?: MediaChunkResponse };
+      const chunk = res.structuredContent;
+      if (!chunk) break;
+      if (chunk.mime_type) mimeType = chunk.mime_type;
+      if (chunk.chunk_base64) {
+        const bytes = decodeBase64Bytes(chunk.chunk_base64);
+        parts.push(bytes);
+        totalBytes += bytes.byteLength;
+      }
+      if (chunk.done || chunk.next_offset <= offset) break;
+      offset = chunk.next_offset;
+    }
+
+    const merged = new Uint8Array(totalBytes);
+    let cursor = 0;
+    for (const part of parts) {
+      merged.set(part, cursor);
+      cursor += part.byteLength;
+    }
+    const blob = new Blob([merged], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    state.mediaBlobUrls = { ...state.mediaBlobUrls, [mediaId]: url };
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : String(err), "error");
+  } finally {
+    const nextLoading = { ...state.loadingMediaIds };
+    delete nextLoading[mediaId];
+    state.loadingMediaIds = nextLoading;
+    render();
+  }
+}
+
+async function pollMediaJob(): Promise<void> {
+  const job = state.activeMediaJob;
+  if (!job || job.finished) {
+    stopMediaPolling();
+    return;
+  }
+  try {
+    const res = (await callTool("app_media_job", {
+      action: "poll",
+      job_id: job.job_id,
+    })) as { structuredContent?: MediaJobView };
+    const view = res.structuredContent;
+    if (!view) return;
+    state.activeMediaJob = view;
+    if (view.finished) {
+      stopMediaPolling();
+      if (view.snapshot) {
+        applySnapshot(view.snapshot);
+      }
+      if (view.status === "error" && view.error) {
+        showToast(view.error, "error");
+        return;
+      }
+      if (view.status === "done") {
+        state.mediaInlineFiles = [];
+        for (const item of view.items || []) {
+          if (item.size_bytes <= 12 * 1024 * 1024) {
+            void loadMediaBlobUrl(item.id);
+          }
+        }
+        showToast("媒体生成完成，已保存到本地输出目录", "success");
+      }
+      render();
+    } else {
+      render();
+    }
+  } catch (err) {
+    stopMediaPolling();
+    state.activeMediaJob = null;
+    showToast(err instanceof Error ? err.message : String(err), "error");
+  }
+}
+
+async function handleStartMediaJob(): Promise<void> {
+  const snap = state.snapshot;
+  if (!snap || !snap.active_profile) {
+    state.activeTab = "profiles";
+    render();
+    return;
+  }
+  const kind: MediaKind = state.mediaSubTab;
+  let prompt = "";
+  let model = "";
+  let params: Record<string, unknown> = {};
+  let firstFrameId = "";
+  let lastFrameId = "";
+  let extendId = "";
+
+  if (kind === "image") {
+    prompt = state.mediaImageDraft.prompt.trim();
+    model = state.mediaImageDraft.model;
+    params = {
+      aspect_ratio: state.mediaImageDraft.aspect_ratio,
+      image_size: state.mediaImageDraft.image_size,
+    };
+  } else if (kind === "video") {
+    prompt = state.mediaVideoDraft.prompt.trim();
+    model = state.mediaVideoDraft.model;
+    params = {
+      aspect_ratio: state.mediaVideoDraft.aspect_ratio,
+      resolution: state.mediaVideoDraft.resolution,
+      duration_sec: state.mediaVideoDraft.duration_sec,
+      generate_audio: state.mediaVideoDraft.generate_audio,
+    };
+    firstFrameId = state.mediaVideoDraft.first_frame_media_id;
+    lastFrameId = state.mediaVideoDraft.last_frame_media_id;
+    extendId = state.mediaVideoDraft.extend_media_id;
+  } else {
+    prompt = state.mediaMusicDraft.prompt.trim();
+    model = state.mediaMusicDraft.model;
+    params = {};
+  }
+
+  if (!prompt && !(kind === "video" && (firstFrameId || extendId))) {
+    showToast("请输入生成提示词后再开始创作", "error");
+    return;
+  }
+
+  try {
+    const res = (await callTool("app_media_job", {
+      action: "start",
+      kind,
+      prompt,
+      model,
+      profile_id: snap.active_profile.id,
+      params,
+      reference_media_ids: state.mediaRefIds,
+      first_frame_media_id: firstFrameId,
+      last_frame_media_id: lastFrameId,
+      extend_media_id: extendId,
+      inline_files: state.mediaInlineFiles,
+    })) as { structuredContent?: MediaJobView };
+    if (res.structuredContent) {
+      state.activeMediaJob = res.structuredContent;
+      render();
+      stopMediaPolling();
+      state.mediaPollTimer = window.setInterval(() => {
+        void pollMediaJob();
+      }, 2500);
+    }
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : String(err), "error");
+  }
+}
+
+async function handleStopMediaJob(): Promise<void> {
+  if (!state.activeMediaJob) return;
+  try {
+    const res = (await callTool("app_media_job", {
+      action: "cancel",
+      job_id: state.activeMediaJob.job_id,
+    })) as { structuredContent?: MediaJobView };
+    stopMediaPolling();
+    state.activeMediaJob = null;
+    if (res.structuredContent?.snapshot) {
+      applySnapshot(res.structuredContent.snapshot);
+    } else {
+      render();
+    }
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : String(err), "error");
+  }
+}
+
+function readMediaRefFiles(files: FileList): void {
+  const maxBytes = 12 * 1024 * 1024;
+  Array.from(files).forEach((file) => {
+    if (file.size > maxBytes) {
+      showToast(`参考文件 ${file.name} 超过 12 MB 上限`, "error");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const comma = result.indexOf(",");
+      const b64 = comma >= 0 ? result.slice(comma + 1) : result;
+      const att: PendingAttachment = {
+        name: file.name,
+        mime_type: file.type || "application/octet-stream",
+        size_bytes: file.size,
+        data_base64: b64,
+      };
+      state.mediaInlineFiles = [...state.mediaInlineFiles, att];
+      render();
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 async function handleSwitchProfile(profileRef: string): Promise<void> {
@@ -379,6 +644,9 @@ function renderTopbar(snap: Snapshot | null): string {
         <button type="button" class="tab-btn ${
           state.activeTab === "playground" ? "active" : ""
         }" data-tab="playground">${ICONS.sparkles} Playground</button>
+        <button type="button" class="tab-btn ${
+          state.activeTab === "media" ? "active" : ""
+        }" data-tab="media">${ICONS.film} 媒体创作</button>
         <button type="button" class="tab-btn ${
           state.activeTab === "profiles" ? "active" : ""
         }" data-tab="profiles">${ICONS.sliders} 配置与连接 ${
@@ -856,12 +1124,260 @@ function bindEvents(root: HTMLElement): void {
     void handleTestProfile("");
   });
 
+  // Media Studio bindings
+  root.querySelectorAll<HTMLButtonElement>("[data-media-subtab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.mediaSubTab = (btn.dataset.mediaSubtab as MediaKind) || "image";
+      render();
+    });
+  });
+
+  document.getElementById("media-img-model")?.addEventListener("change", (ev) => {
+    state.mediaImageDraft.model = (ev.target as HTMLSelectElement).value;
+    render();
+  });
+  document.getElementById("media-img-ratio")?.addEventListener("change", (ev) => {
+    state.mediaImageDraft.aspect_ratio = (ev.target as HTMLSelectElement).value;
+  });
+  document.getElementById("media-img-size")?.addEventListener("change", (ev) => {
+    state.mediaImageDraft.image_size = (ev.target as HTMLSelectElement).value;
+  });
+
+  document.getElementById("media-vid-model")?.addEventListener("change", (ev) => {
+    const val = (ev.target as HTMLSelectElement).value;
+    if (state.snapshot) syncVideoDraftToModel(state.snapshot, val);
+    else state.mediaVideoDraft.model = val;
+    render();
+  });
+  document.getElementById("media-vid-ratio")?.addEventListener("change", (ev) => {
+    state.mediaVideoDraft.aspect_ratio = (ev.target as HTMLSelectElement).value;
+  });
+  document.getElementById("media-vid-res")?.addEventListener("change", (ev) => {
+    state.mediaVideoDraft.resolution = (ev.target as HTMLSelectElement).value;
+  });
+  document.getElementById("media-vid-dur")?.addEventListener("change", (ev) => {
+    state.mediaVideoDraft.duration_sec = Number((ev.target as HTMLSelectElement).value);
+  });
+  document.getElementById("media-vid-audio")?.addEventListener("change", (ev) => {
+    state.mediaVideoDraft.generate_audio = (ev.target as HTMLInputElement).checked;
+  });
+
+  document.getElementById("media-mus-model")?.addEventListener("change", (ev) => {
+    state.mediaMusicDraft.model = (ev.target as HTMLSelectElement).value;
+    render();
+  });
+
+  const mediaPromptEl = document.getElementById("media-prompt-input") as HTMLTextAreaElement | null;
+  mediaPromptEl?.addEventListener("input", () => {
+    const val = mediaPromptEl.value;
+    if (state.mediaSubTab === "image") state.mediaImageDraft.prompt = val;
+    else if (state.mediaSubTab === "video") state.mediaVideoDraft.prompt = val;
+    else state.mediaMusicDraft.prompt = val;
+  });
+  mediaPromptEl?.addEventListener("keydown", (ev) => {
+    if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter") {
+      ev.preventDefault();
+      void handleStartMediaJob();
+    }
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-media-starter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const b64 = btn.dataset.mediaStarter || "";
+      if (!b64) return;
+      const text = decodeB64Utf8(b64);
+      if (state.mediaSubTab === "image") state.mediaImageDraft.prompt = text;
+      else if (state.mediaSubTab === "video") state.mediaVideoDraft.prompt = text;
+      else state.mediaMusicDraft.prompt = text;
+      render();
+      const ta = document.getElementById("media-prompt-input") as HTMLTextAreaElement | null;
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+      }
+    });
+  });
+
+  document.getElementById("btn-edit-media-dir")?.addEventListener("click", () => {
+    state.mediaDirEditing = true;
+    state.mediaDirDraft = state.snapshot?.media_output_dir || state.mediaDirDraft;
+    render();
+  });
+  document.getElementById("media-dir-input")?.addEventListener("input", (ev) => {
+    state.mediaDirDraft = (ev.target as HTMLInputElement).value;
+  });
+  document.getElementById("btn-cancel-media-dir")?.addEventListener("click", () => {
+    state.mediaDirEditing = false;
+    render();
+  });
+  document.getElementById("btn-save-media-dir")?.addEventListener("click", () => {
+    const dir = state.mediaDirDraft.trim();
+    if (!dir) {
+      showToast("输出目录不能为空", "error");
+      return;
+    }
+    void (async () => {
+      try {
+        const res = (await callTool("app_set_media_dir", {
+          output_dir: dir,
+        })) as { structuredContent?: Snapshot };
+        state.mediaDirEditing = false;
+        if (res.structuredContent) applySnapshot(res.structuredContent, false);
+        showToast("已更新本地媒体保存目录", "success");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), "error");
+      }
+    })();
+  });
+
+  document.getElementById("btn-attach-media-ref")?.addEventListener("click", () => {
+    document.getElementById("media-ref-picker")?.click();
+  });
+  document.getElementById("media-ref-picker")?.addEventListener("change", (ev) => {
+    const files = (ev.target as HTMLInputElement).files;
+    if (files && files.length > 0) readMediaRefFiles(files);
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-remove-inline-media]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.removeInlineMedia);
+      state.mediaInlineFiles = state.mediaInlineFiles.filter((_, i) => i !== idx);
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-clear-slot]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const slot = btn.dataset.clearSlot;
+      if (slot === "first_frame") state.mediaVideoDraft.first_frame_media_id = "";
+      else if (slot === "last_frame") state.mediaVideoDraft.last_frame_media_id = "";
+      else if (slot === "extend") state.mediaVideoDraft.extend_media_id = "";
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-remove-ref-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mid = btn.dataset.removeRefId || "";
+      state.mediaRefIds = state.mediaRefIds.filter((id) => id !== mid);
+      render();
+    });
+  });
+
+  document.getElementById("btn-media-generate")?.addEventListener("click", () => {
+    void handleStartMediaJob();
+  });
+  document.getElementById("btn-media-stop")?.addEventListener("click", () => {
+    void handleStopMediaJob();
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-load-media]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mid = btn.dataset.loadMedia || "";
+      if (mid) void loadMediaBlobUrl(mid);
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-set-first-frame]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mid = btn.dataset.setFirstFrame || "";
+      if (!mid) return;
+      state.mediaSubTab = "video";
+      state.mediaVideoDraft.first_frame_media_id = mid;
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-set-last-frame]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mid = btn.dataset.setLastFrame || "";
+      if (!mid) return;
+      state.mediaSubTab = "video";
+      state.mediaVideoDraft.last_frame_media_id = mid;
+      if (state.snapshot) syncVideoDraftToModel(state.snapshot, state.mediaVideoDraft.model);
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-add-ref-media]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mid = btn.dataset.addRefMedia || "";
+      if (!mid) return;
+      if (!state.mediaRefIds.includes(mid)) {
+        state.mediaRefIds = [...state.mediaRefIds, mid];
+      }
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-music-from-image]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mid = btn.dataset.musicFromImage || "";
+      if (!mid) return;
+      state.mediaSubTab = "music";
+      if (!state.mediaRefIds.includes(mid)) {
+        state.mediaRefIds = [...state.mediaRefIds, mid];
+      }
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-extend-video]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mid = btn.dataset.extendVideo || "";
+      if (!mid) return;
+      state.mediaSubTab = "video";
+      state.mediaVideoDraft.extend_media_id = mid;
+      if (state.snapshot) syncVideoDraftToModel(state.snapshot, state.mediaVideoDraft.model);
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-ask-del-media]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.confirmDeleteMediaId = btn.dataset.askDelMedia || null;
+      render();
+    });
+  });
+  root.querySelectorAll<HTMLButtonElement>("[data-cancel-del-media]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.confirmDeleteMediaId = null;
+      render();
+    });
+  });
+  root.querySelectorAll<HTMLButtonElement>("[data-confirm-del-media]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mid = btn.dataset.confirmDelMedia || "";
+      const delFile = btn.dataset.delFile === "1";
+      if (!mid) return;
+      void (async () => {
+        try {
+          const res = (await callTool("app_delete_media", {
+            media_id: mid,
+            delete_file: delFile,
+          })) as { structuredContent?: Snapshot };
+          state.confirmDeleteMediaId = null;
+          if (state.mediaBlobUrls[mid]) {
+            URL.revokeObjectURL(state.mediaBlobUrls[mid]);
+            const nextUrls = { ...state.mediaBlobUrls };
+            delete nextUrls[mid];
+            state.mediaBlobUrls = nextUrls;
+          }
+          if (res.structuredContent) applySnapshot(res.structuredContent, false);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : String(err), "error");
+        }
+      })();
+    });
+  });
+
   // Usage bindings
   root.querySelectorAll<HTMLButtonElement>("[data-usage-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.usageSourceFilter = (btn.dataset.usageFilter as
         | "all"
         | "playground"
+        | "media_studio"
         | "agent") || "all";
       render();
     });
@@ -908,6 +1424,8 @@ function render(): void {
   if (snap) {
     if (state.activeTab === "playground") {
       bodyHtml = renderPlaygroundView(snap);
+    } else if (state.activeTab === "media") {
+      bodyHtml = renderMediaView(snap);
     } else if (state.activeTab === "profiles") {
       bodyHtml = renderProfilesView(snap);
     } else {

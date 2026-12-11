@@ -1,6 +1,7 @@
 export type ProfileMode = "vertex_ai" | "ai_studio";
 export type VertexAuthType = "adc" | "service_account";
-export type ActiveTab = "playground" | "profiles" | "usage";
+export type ActiveTab = "playground" | "media" | "profiles" | "usage";
+export type MediaKind = "image" | "video" | "music";
 
 export interface MaskedProfile {
   id: string;
@@ -118,6 +119,7 @@ export interface VertexLocationPreset {
 export interface UsageTotals {
   calls: number;
   playground_calls: number;
+  media_calls: number;
   agent_calls: number;
   input_tokens: number;
   output_tokens: number;
@@ -155,7 +157,7 @@ export interface UsageRecord {
   profile_label: string;
   mode: ProfileMode;
   model: string;
-  source: "playground" | "agent";
+  source: "playground" | "media_studio" | "agent";
   input_tokens: number;
   output_tokens: number;
   thought_tokens: number;
@@ -195,6 +197,93 @@ export interface TestResult {
   error: string | null;
 }
 
+export interface MediaImageModel {
+  id: string;
+  label: string;
+  backends: ProfileMode[];
+  description: string;
+  aspect_ratios: string[];
+  sizes: string[];
+  est_usd_by_size: Record<string, number>;
+}
+
+export interface MediaVideoModel {
+  id: string;
+  label: string;
+  backends: ProfileMode[];
+  description: string;
+  aspect_ratios: string[];
+  resolutions: string[];
+  min_duration: number;
+  max_duration: number;
+  default_duration: number;
+  supports_audio_toggle: boolean;
+}
+
+export interface MediaMusicModel {
+  id: string;
+  label: string;
+  backends: ProfileMode[];
+  description: string;
+  est_usd_per_request: number;
+}
+
+export interface MediaCatalog {
+  image: MediaImageModel[];
+  video: MediaVideoModel[];
+  music: MediaMusicModel[];
+}
+
+export interface MediaItem {
+  id: string;
+  kind: MediaKind;
+  model: string;
+  mode: ProfileMode;
+  profile_id: string;
+  profile_label: string;
+  prompt: string;
+  file_path: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  aspect_ratio: string;
+  resolution: string;
+  duration_sec: number;
+  interaction_id: string;
+  lyrics: string;
+  cost_usd: number;
+  created_at: string;
+  file_exists?: boolean;
+}
+
+export interface MediaJobView {
+  job_id: string;
+  kind: MediaKind;
+  profile_id: string;
+  profile_label: string;
+  mode: ProfileMode;
+  model: string;
+  status: "running" | "done" | "error" | "cancelled";
+  stage: string;
+  finished: boolean;
+  items: MediaItem[];
+  text: string;
+  cost_usd: number;
+  latency_ms: number;
+  error: string | null;
+  snapshot?: Snapshot;
+}
+
+export interface MediaChunkResponse {
+  media_id: string;
+  mime_type: string;
+  total_bytes: number;
+  offset: number;
+  next_offset: number;
+  done: boolean;
+  chunk_base64: string;
+}
+
 export interface Snapshot {
   active_profile_id: string | null;
   active_profile: MaskedProfile | null;
@@ -203,10 +292,13 @@ export interface Snapshot {
   active_session: ChatSession;
   sessions: SessionSummary[];
   usage: UsageSummary;
+  media_output_dir: string;
+  media_items: MediaItem[];
   catalog: {
     default_model: string;
     models: ModelCatalogItem[];
     vertex_locations: VertexLocationPreset[];
+    media: MediaCatalog;
   };
   env_hints: EnvHints;
   notice?: string | null;

@@ -10,7 +10,9 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/version-v0.2.0-1a73e8?style=flat-square" alt="Version" />
+  <a href="https://github.com/Waterfa258/antigravity-vertex-studio/tags">
+    <img src="https://img.shields.io/badge/version-v0.2.0-1a73e8?style=flat-square" alt="Version" />
+  </a>
   <a href="https://antigravity.google/">
     <img src="https://img.shields.io/badge/Antigravity-Plugin%20%2B%20MCP%20App-4285f4?style=flat-square&logo=google&logoColor=white" alt="Antigravity Plugin" />
   </a>
@@ -22,6 +24,9 @@
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat-square" alt="MIT License" />
+  </a>
+  <a href="https://github.com/Waterfa258/antigravity-vertex-studio/stargazers">
+    <img src="https://img.shields.io/github/stars/Waterfa258/antigravity-vertex-studio?style=flat-square&color=f59e0b" alt="GitHub Stars" />
   </a>
 </p>
 
@@ -73,12 +78,12 @@ flowchart LR
 
 把下面这段话直接发送给 Antigravity，让它帮你拉取并重载插件：
 
-> 帮我把 Vertex Studio 插件安装到 `~/.gemini/config/plugins/vertex-studio`（如果目录已存在请先拉取更新），并在 Antigravity 中刷新加载 `vertex-studio_vertex`。
+> 帮我把 GitHub 仓库 `https://github.com/Waterfa258/antigravity-vertex-studio.git` 作为 Antigravity 插件安装到 `~/.gemini/config/plugins/vertex-studio`（如果目录已存在请先拉取更新），并在 Antigravity 中刷新加载 `vertex-studio_vertex`。
 
 ### 方式二：手动克隆安装
 
 ```bash
-git clone <你的仓库地址> ~/.gemini/config/plugins/vertex-studio
+git clone https://github.com/Waterfa258/antigravity-vertex-studio.git ~/.gemini/config/plugins/vertex-studio
 ```
 
 然后重启 Antigravity（或在设置中的 **MCP Servers** 刷新 `vertex-studio_vertex`），即可在左侧边栏或右侧辅助面板 `+` 菜单中看到 **Vertex Studio**。
